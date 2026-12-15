@@ -1,0 +1,58 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper: Ensure caller is authenticated and accessing only their own namespace
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // User profile, preferences, and custom dialects
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && (!('customDialects' in request.resource.data)
+            || request.resource.data.customDialects is list)
+        && (!('tashkeelEnabled' in request.resource.data)
+            || request.resource.data.tashkeelEnabled is bool);
+      allow delete: if isOwner(userId);
+
+      // Synced Conversation Threads
+      match /conversations/{conversationId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidString(request.resource.data.title, 1, 160)
+          && isValidString(request.resource.data.dialectId, 1, 80);
+        allow delete: if isOwner(userId);
+
+        // Messages within a conversation
+        match /messages/{messageId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId)
+            && request.resource.data.role in ['user', 'assistant']
+            && isValidString(request.resource.data.content, 1, 10000);
+          allow update, delete: if isOwner(userId);
+        }
+      }
+
+      // Synced Vocabulary Notebook
+      match /vocabulary/{wordId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidString(request.resource.data.word, 1, 120)
+          && isValidString(request.resource.data.wordPlain, 1, 120)
+          && isValidString(request.resource.data.explanation, 1, 2000);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
