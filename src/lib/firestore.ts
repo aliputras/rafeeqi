@@ -37,6 +37,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hasCompletedEvaluation: false,
   hasSeenTutorial: false,
   currentTopic: "",
+  stickToTopic: true,
   lastTopicDate: "",
   lastExercisePromptDate: "",
   exercisesCompletedCount: 0,

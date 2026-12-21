@@ -126,6 +126,8 @@ export interface UserPreferences {
   hasSeenTutorial: boolean;
   /** Active conversation topic (rotates daily or on user request) */
   currentTopic: string;
+  /** Whether Rafeeqi should stick closely to Today's Topic (true) or stay flexible (false) */
+  stickToTopic: boolean;
   /** YYYY-MM-DD of the last daily topic rotation */
   lastTopicDate: string;
   /** YYYY-MM-DD of the last daily exercise completed or dismissed */
@@ -152,6 +154,8 @@ export interface ChatApiRequest {
   shamelaBooks?: ShamelaBookPlugin[];
   /** Current daily or user-requested topic */
   currentTopic?: string;
+  /** True = stick closely to Today's Topic (without restricting user); False = flexible */
+  stickToTopic?: boolean;
   /** If the user explicitly clicked "New Topic" */
   requestNewTopic?: boolean;
   /** Tracks how many Arabic explanation attempts have already been given per normalized word */

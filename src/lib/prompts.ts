@@ -13,6 +13,7 @@ export interface PromptContext {
   travelCountry?: string;
   shamelaBooks?: ShamelaBookPlugin[];
   currentTopic?: string;
+  stickToTopic?: boolean;
   requestNewTopic?: boolean;
   vocabAttempts?: Record<string, number>;
   activeLookupWord?: string;
@@ -26,6 +27,7 @@ export interface PromptContext {
  * - Gradual percentage tiers (0–49 Beginner, 50–69 Intermediate, 70–98 Fluent, 99–100 Expert)
  * - Conversation Focus mode (Daily, Classical Texts, Academic, Travel)
  * - Optional Maktabah Shamela (المكتبة الشاملة) classical books plugin influence
+ * - Topic adherence mode (Stick to Today's Topic vs Flexible)
  * - Clean line separation when mixing English and Arabic
  * - No repetitive formal addresses
  * - Full accurate Tashkeel on ALL Arabic words
@@ -39,6 +41,7 @@ export function buildRafeeqiSystemInstruction(ctx: PromptContext): string {
     travelCountry,
     shamelaBooks,
     currentTopic,
+    stickToTopic = true,
     requestNewTopic,
     vocabAttempts,
     activeLookupWord,
@@ -73,9 +76,15 @@ How to use them gracefully:
       : "";
 
   const topicGuidance = requestNewTopic
-    ? `\nTOPIC REQUEST:\nThe user just asked for a NEW topic. Introduce a fresh, engaging topic appropriate for ${tierMeta.labelEn} (${percent}%) and ${focusMeta.labelEn}, and ask an opening question. Put the short topic title in activeTopic.\n`
+    ? `\nTOPIC REQUEST:\nThe user just asked for a NEW topic: "${currentTopic || ""}". Dive directly into this topic with an engaging question tailored to ${tierMeta.labelEn} (${percent}%) and ${focusMeta.labelEn}. Put the short topic title in activeTopic.\n`
     : currentTopic
-    ? `\nCURRENT TOPIC: "${currentTopic}". Stay naturally engaged with this topic, or switch smoothly whenever the user asks to talk about something else (and return the new topic title in activeTopic).\n`
+    ? stickToTopic
+      ? `\nACTIVE TOPIC (STICK TO TODAY'S TOPIC MODE): "${currentTopic}".
+- Try your best to keep YOUR questions, vocabulary examples, and conversation centered on "${currentTopic}".
+- Do NOT randomly ask the user to talk about something else or suggest unrelated topics on your own.
+- However, NEVER restrict or scold the user if THEY choose to talk about a different subject — respond warmly to whatever they bring up, and only change activeTopic if they explicitly move to a new topic.\n`
+      : `\nACTIVE TOPIC (FLEXIBLE MODE): "${currentTopic}".
+- Use "${currentTopic}" as a light starting point, and feel free to follow the conversation wherever it naturally flows.\n`
     : "";
 
   const lookupDirective =

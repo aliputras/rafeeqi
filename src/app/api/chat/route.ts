@@ -29,6 +29,7 @@ export async function POST(req: Request) {
       travelCountry: body.travelCountry,
       shamelaBooks: body.shamelaBooks,
       currentTopic: body.currentTopic,
+      stickToTopic: body.stickToTopic,
       requestNewTopic: body.requestNewTopic,
       vocabAttempts: body.vocabAttempts,
       activeLookupWord: body.activeLookupWord,

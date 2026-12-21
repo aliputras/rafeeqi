@@ -640,6 +640,42 @@ export function SidebarPanel({
                   />
                 </div>
               )}
+
+              {/* Topic Adherence Mode: Stick to Today's Topic vs Flexible */}
+              <div className="pt-2.5 border-t border-sand-100 dark:border-emeraldBrand-800/80 space-y-1.5">
+                <span className="block text-xs font-bold text-ink-900 dark:text-sand-50">
+                  الالتزام بموضوع اليوم · Topic Style
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-sand-100 dark:bg-[#081A1E] p-1 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePreferences({ stickToTopic: true })}
+                    className={`rounded-lg py-1.5 px-2 transition-colors ${
+                      preferences.stickToTopic
+                        ? "bg-emeraldBrand-700 text-white shadow-sm"
+                        : "text-ink-600 dark:text-sand-300 hover:text-ink-900"
+                    }`}
+                  >
+                    موضوع اليوم · Stick
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePreferences({ stickToTopic: false })}
+                    className={`rounded-lg py-1.5 px-2 transition-colors ${
+                      !preferences.stickToTopic
+                        ? "bg-emeraldBrand-700 text-white shadow-sm"
+                        : "text-ink-600 dark:text-sand-300 hover:text-ink-900"
+                    }`}
+                  >
+                    مرن · Flexible
+                  </button>
+                </div>
+                <p className="text-[10px] leading-relaxed text-ink-500 dark:text-sand-400">
+                  {preferences.stickToTopic
+                    ? "يحرص رفيقي على البقاء في موضوع اليوم، مع حرية كاملة لك للحديث في أي موضوع آخر متى أردت."
+                    : "يبدأ رفيقي بموضوع اليوم ثم ينساب بحرية مع أي موضوع تتجه إليه المحادثة."}
+                </p>
+              </div>
             </div>
 
             {/* 4. Maktabah Shamela (المكتبة الشاملة) Classical Books Plugin */}

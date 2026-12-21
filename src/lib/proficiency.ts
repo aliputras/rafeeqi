@@ -244,18 +244,18 @@ export function buildOpeningMessage(
 
   if (tier === "beginner") {
     if (percent === 0) {
-      return `Hey! Today's topic is **${topic}**. We'll start completely in English so you're comfortable, and I'll gently invite you to try a few Arabic words along the way. What's the first thing you usually do after waking up? (Or tell me any other topic you'd rather chat about!)`;
+      return `Today's topic is ${topic}.\nWe'll start in English so you're completely comfortable, and I'll gently invite you to try a few Arabic words along the way. What's the first thing that comes to mind when you think about this topic?`;
     }
-    return `Let's jump right in! Today's topic is **${topic}**. Feel free to answer in English and mix in any Arabic words you know — for example, you can try «قَهْوَةٌ» or «يَوْمِي». How is your day going so far, or would you like to pick a different topic?`;
+    return `Today's topic is ${topic}.\nFeel free to answer in English and mix in any Arabic words you know — like «قَهْوَةٌ» or «يَوْمِي». How does this topic show up in your day?`;
   }
 
   if (tier === "intermediate") {
-    return `مَوْضُوعُنَا الْيَوْمَ: **${topic}**. Let's aim for about half Arabic and half English — تَقْدِرُ تَبْدَأَ بِالْعَرَبِيَّةِ وَتُكْمِلَ بِالإِنْجِلِيزِيَّةِ مَتَى احْتَجْتَ. What's your take on this topic?`;
+    return `مَوْضُوعُنَا الْيَوْمَ: ${topic}.\nLet's practice around half Arabic and half English — تَقْدِرُ تَبْدَأَ بِالْعَرَبِيَّةِ وَتُكْمِلَ بِالإِنْجِلِيزِيَّةِ مَتَى احْتَجْتَ. What's your experience with this?`;
   }
 
   if (tier === "fluent") {
-    return `مَوْضُوعُ الْيَوْمِ هُوَ: **${topic}**. مَا رَأْيُكَ فِيهِ؟ أَخْبِرْنِي بِتَجْرِبَتِكَ بِالْعَرَبِيَّةِ، وَإِنْ أَحْبَبْتَ تَغْيِيرَ الْمَوْضُوعِ فَقُلْ لِي فَوْرًا.`;
+    return `مَوْضُوعُ الْيَوْمِ هُوَ: ${topic}.\nمَا رَأْيُكَ فِيهِ؟ أَخْبِرْنِي بِتَجْرِبَتِكَ بِالْعَرَبِيَّةِ.`;
   }
 
-  return `${dialect.greetingWithTashkeel}\n\nمَوْضُوعُ الْيَوْمِ: **${topic}** — أَوِ اخْتَرْ أَيَّ مَوْضُوعٍ يُثِيرُ فُضُولَكَ الْآنَ.`;
+  return `مَوْضُوعُ الْيَوْمِ: ${topic}.\nمَا وِجْهَةُ نَظَرِكَ حَوْلَ هَذَا الْمَوْضُوعِ؟`;
 }

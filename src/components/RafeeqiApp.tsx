@@ -125,6 +125,7 @@ export function RafeeqiApp() {
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [orbExpanded, setOrbExpanded] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [addDialectOpen, setAddDialectOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [levelModalOpen, setLevelModalOpen] = useState(false);
@@ -560,6 +561,7 @@ export function RafeeqiApp() {
             travelCountry: preferences.travelCountry,
             shamelaBooks: activeShamelaBooks,
             currentTopic: activeTopic,
+            stickToTopic: preferences.stickToTopic,
             requestNewTopic: options.requestNewTopic,
             history: realHistory.slice(-16).map((m) => ({
               role: m.role,
@@ -702,6 +704,7 @@ export function RafeeqiApp() {
       preferences.arabicLevelPercent,
       preferences.autoSpeak,
       preferences.conversationFocus,
+      preferences.stickToTopic,
       preferences.travelCountry,
       showToast,
       speakReply,
@@ -1252,35 +1255,39 @@ export function RafeeqiApp() {
               </span>
             </button>
 
-            {/* Mobile Notebook / History Drawer Trigger (iPhone) */}
+            {/* Three-line Hamburger Menu Button (☰) — Always Visible on All Devices */}
             <button
-              id="mobile-notebook-btn"
+              id="rafeeqi-menu-btn"
               type="button"
-              onClick={() => setMobileDrawerOpen(true)}
-              aria-label="فتح دفتر المفردات والمحادثات"
-              className="relative flex h-9 w-9 items-center justify-center rounded-full border border-sand-200 dark:border-emeraldBrand-800 bg-sand-50 dark:bg-[#182622] text-emeraldBrand-800 dark:text-gold-300 lg:hidden"
+              onClick={() => {
+                if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+                  setDesktopSidebarOpen((v) => !v);
+                } else {
+                  setMobileDrawerOpen((v) => !v);
+                }
+              }}
+              aria-label="فتح القائمة (المفردات، التمارين، المحادثات، الإعدادات)"
+              title="القائمة · Menu"
+              className="relative flex h-9 w-9 items-center justify-center rounded-full border border-sand-200 dark:border-emeraldBrand-800 bg-sand-50 dark:bg-[#102B31] text-emeraldBrand-800 dark:text-emeraldBrand-200 hover:border-emeraldBrand-500 transition-colors"
             >
-              <BookMarked className="h-4 w-4" />
-              {vocabulary.length > 0 && (
-                <span className="absolute -top-1 -left-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gold-500 px-1 text-[10px] font-bold text-white">
-                  {vocabulary.length}
-                </span>
-              )}
+              <Menu className="h-5 w-5" />
             </button>
           </div>
         </div>
       </header>
 
       {/* ====================================================================
-          DIALECT SWITCHER BAR (Fusha, Egyptian, Shami, Yemeni + Custom)
+          OPTIONAL TOP DIALECT SWITCHER (Controlled by Settings preference)
       ==================================================================== */}
-      <DialectSwitcher
-        dialects={allDialects}
-        activeDialectId={activeDialect.id}
-        onSelect={handleSelectDialect}
-        onOpenAddModal={() => setAddDialectOpen(true)}
-        onRemoveCustomDialect={handleRemoveCustomDialect}
-      />
+      {preferences.showDialectBarAlways && (
+        <DialectSwitcher
+          dialects={allDialects}
+          activeDialectId={activeDialect.id}
+          onSelect={handleSelectDialect}
+          onOpenAddModal={() => setAddDialectOpen(true)}
+          onRemoveCustomDialect={handleRemoveCustomDialect}
+        />
+      )}
 
       {/* Compact Daily Topic Strip + 1-Tap New Topic */}
       <div className="border-b border-sand-200/80 dark:border-emeraldBrand-800/80 bg-white/75 dark:bg-[#0D2227]/85 px-3 sm:px-5 py-1.5">
@@ -1315,26 +1322,33 @@ export function RafeeqiApp() {
           MAIN RESPONSIVE WORKSPACE (iPad Split-View / iPhone Single Column)
       ==================================================================== */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
-        {/* Persistent iPad / Desktop Sidebar (RTL Start/Right side) */}
-        <div className="hidden lg:block lg:w-[350px] xl:w-[380px] shrink-0 h-full">
-          <SidebarPanel
-            vocabulary={vocabulary}
-            conversations={conversations}
-            activeConversationId={activeConversationId}
-            preferences={preferences}
-            isSyncedToCloud={Boolean(user)}
-            userEmail={user?.email}
-            onSelectConversation={setActiveConversationId}
-            onNewConversation={handleNewConversation}
-            onDeleteConversation={handleDeleteConversation}
-            onToggleMastered={handleToggleMastered}
-            onDeleteVocabulary={handleDeleteVocabulary}
-            onSpeakWord={(w) => speakReply(w)}
-            onUpdatePreferences={updatePreferences}
-            onOpenAuthModal={() => setAuthModalOpen(true)}
-            onOpenLevelModal={() => setLevelModalOpen(true)}
-          />
-        </div>
+        {/* Persistent iPad / Desktop Menu Sidebar (toggleable via ☰) */}
+        {desktopSidebarOpen && (
+          <div className="hidden lg:block lg:w-[360px] xl:w-[390px] shrink-0 h-full">
+            <SidebarPanel
+              vocabulary={vocabulary}
+              conversations={conversations}
+              dialects={allDialects}
+              activeConversationId={activeConversationId}
+              preferences={preferences}
+              isSyncedToCloud={Boolean(user)}
+              userEmail={user?.email}
+              onSelectConversation={setActiveConversationId}
+              onNewConversation={handleNewConversation}
+              onDeleteConversation={handleDeleteConversation}
+              onToggleMastered={handleToggleMastered}
+              onDeleteVocabulary={handleDeleteVocabulary}
+              onSpeakWord={(w) => speakReply(w)}
+              onSelectDialect={handleSelectDialect}
+              onOpenAddDialectModal={() => setAddDialectOpen(true)}
+              onUpdatePreferences={updatePreferences}
+              onOpenAuthModal={() => setAuthModalOpen(true)}
+              onOpenLevelModal={() => setLevelModalOpen(true)}
+              onOpenTutorialModal={() => setTutorialModalOpen(true)}
+              onStartExercise={handleStartExercise}
+            />
+          </div>
+        )}
 
         {/* Conversational Canvas */}
         <main className="relative flex flex-1 flex-col min-w-0 h-full">
@@ -1351,6 +1365,43 @@ export function RafeeqiApp() {
           {/* Live Scrolling Arabic Transcripts */}
           <div className="flex-1 overflow-y-auto thin-scrollbar px-3 sm:px-6 pt-4 pb-6">
             <div className="mx-auto flex max-w-3xl flex-col gap-3.5">
+              {/* Optional Skippable Daily Exercise Card (press X to skip anytime) */}
+              {showDailyQuizBanner && (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-emeraldBrand-300/60 bg-gradient-to-l from-[#EBF8F8] to-white dark:from-emeraldBrand-900/60 dark:to-[#102B31] px-4 py-3 shadow-card animate-fade-up">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emeraldBrand-600 text-white shadow-sm">
+                      <Dumbbell className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-ink-900 dark:text-sand-50">
+                        التمرين اليومي جاهز · Daily Arabic Quiz Ready
+                      </p>
+                      <p className="text-[11px] text-ink-500 dark:text-sand-300 truncate">
+                        5 quick exercises tailored to {activeTierMeta.labelEn} (
+                        {preferences.arabicLevelPercent}%) — skip anytime
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleStartExercise(undefined)}
+                      className="rounded-xl bg-emeraldBrand-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emeraldBrand-700 transition-colors"
+                    >
+                      ابدأ · Start
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDismissDailyExercise}
+                      aria-label="تخطي التمرين اليومي"
+                      title="Skip for today"
+                      className="rounded-lg p-1.5 text-ink-400 hover:bg-sand-200/70 dark:hover:bg-emeraldBrand-900"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
               {messages.map((msg) => (
                 <MessageBubble
                   key={msg.id}
