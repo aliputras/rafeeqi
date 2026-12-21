@@ -44,11 +44,11 @@ interface SidebarPanelProps {
 }
 
 const VOICE_OPTIONS = [
-  { id: "Sulafat", label: "سُلافات — دافئ وطبيعي" },
-  { id: "Orus", label: "أوروس — عميق وهادئ" },
-  { id: "Aoede", label: "أويدي — واضح وسلس" },
-  { id: "Puck", label: "باك — حيوي وودود" },
-  { id: "Kore", label: "كوري — ناعم ومرتب" },
+  { id: "Aoede", label: "أويدي — أنثوي واضح وممتاز للتشكيل (افتراضي)" },
+  { id: "Kore", label: "كوري — أنثوي ناعم ومرتب" },
+  { id: "Sulafat", label: "سُلافات — أنثوي دافئ وطبيعي" },
+  { id: "Leda", label: "ليدا — أنثوي هادئ وسلس" },
+  { id: "Zephyr", label: "زفير — أنثوي حيوي وواضح" },
 ];
 
 export function SidebarPanel({

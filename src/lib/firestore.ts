@@ -22,7 +22,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   tashkeelEnabled: true,
   activeDialectId: "fusha",
   voiceMode: "vad",
-  voiceName: "Sulafat",
+  voiceName: "Aoede",
   autoSpeak: true,
   vadSilenceMs: 1250,
   darkMode: false,

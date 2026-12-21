@@ -53,7 +53,7 @@ export async function POST(req: Request) {
         },
       });
       userParts.push({
-        text: "Listen carefully to the user's audio (it may be English, Arabic, or a mix depending on their level). Write an accurate transcription in userTranscript, then reply as Rafeeqi following the exact percentage tier ratio and full Tashkeel on all Arabic words.",
+        text: "CRITICAL AUDIO INSTRUCTION: Transcribe ONLY the fresh human speech actually heard inside the attached audio clip into userTranscript (including the very first word). NEVER copy, repeat, or echo any previous message from the conversation history. If the audio clip contains only silence, breathing, speaker echo, or unintelligible background noise with no clear new speech, return an empty string \"\" for BOTH userTranscript and reply.",
       });
     } else if (body.message) {
       userParts.push({ text: body.message });
@@ -79,12 +79,12 @@ export async function POST(req: Request) {
             userTranscript: {
               type: Type.STRING,
               description:
-                "Accurate transcription of the user's spoken audio (or the user's message if text). If audio is completely silent or unintelligible noise, return an empty string.",
+                "Exact transcription of ONLY the new speech in the attached audio clip (or the user's message if text). Return empty string \"\" if audio has no clear new speech.",
             },
             reply: {
               type: Type.STRING,
               description:
-                "Rafeeqi's warm, natural response matching the user's percentage tier ratio, with FULL accurate Tashkeel on EVERY Arabic word, avoiding repetitive formal greetings.",
+                "Rafeeqi's warm, natural response matching the user's percentage tier ratio, with FULL accurate Tashkeel on EVERY Arabic word. Return empty string \"\" if audio had no clear new speech.",
             },
             progressDelta: {
               type: Type.INTEGER,
@@ -137,6 +137,19 @@ export async function POST(req: Request) {
         gentleTip?: string;
       };
 
+      const isAudioTurn = Boolean(body.audioBase64);
+      const transcript = json.userTranscript?.trim() || (isAudioTurn ? "" : body.message || "");
+      const replyText = json.reply?.trim() || "";
+
+      // If an audio clip contained no clear speech, return empty strings so client ignores it cleanly
+      if (isAudioTurn && !transcript) {
+        return NextResponse.json({
+          userTranscript: "",
+          reply: "",
+          progressDelta: 0,
+        } satisfies ChatApiResponse);
+      }
+
       const attempt =
         json.definitionAttemptUsed === 1 ||
         json.definitionAttemptUsed === 2 ||
@@ -145,9 +158,9 @@ export async function POST(req: Request) {
           : undefined;
 
       parsed = {
-        userTranscript: json.userTranscript?.trim() || body.message || "",
+        userTranscript: transcript,
         reply:
-          json.reply?.trim() ||
+          replyText ||
           "عَفْوًا، لَمْ أَسْمَعْكَ جَيِّدًا — could you try saying that again?",
         progressDelta: clampProgressDelta(currentPercent, json.progressDelta),
         activeTopic: json.activeTopic?.trim() || undefined,

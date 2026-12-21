@@ -344,12 +344,29 @@ export function RafeeqiApp() {
     [user]
   );
 
-  // Persist a message locally & to Firestore
+  // Persist a message locally & to Firestore (idempotent & deduplicated)
   const persistMessage = useCallback(
     (convId: string, msg: ChatMessage, updatedTitle?: string) => {
       setMessages((prev) => {
         // Replace placeholder welcome message when real conversation starts
         const cleaned = prev.filter((m) => !m.id.startsWith("welcome_"));
+
+        // Prevent duplicate IDs (e.g., StrictMode or Firestore optimistic + snapshot echo)
+        if (cleaned.some((m) => m.id === msg.id)) {
+          return cleaned;
+        }
+
+        // Prevent accidental consecutive duplicate user bubbles with identical text
+        const last = cleaned[cleaned.length - 1];
+        if (
+          msg.role === "user" &&
+          last?.role === "user" &&
+          last.content.trim() === msg.content.trim() &&
+          Math.abs(msg.createdAt - last.createdAt) < 5000
+        ) {
+          return cleaned;
+        }
+
         const next = [...cleaned, msg];
         if (!user) {
           try {
@@ -408,6 +425,13 @@ export function RafeeqiApp() {
   // Core AI Chat + 3-Step Vocabulary Escalation + Audio Speech Playback
   // ============================================================================
 
+  const inFlightTurnRef = useRef(false);
+
+  const resolvedFemaleVoice = useMemo(() => {
+    const allowed = new Set(["Aoede", "Kore", "Sulafat", "Leda", "Zephyr"]);
+    return allowed.has(preferences.voiceName) ? preferences.voiceName : "Aoede";
+  }, [preferences.voiceName]);
+
   const speakReply = useCallback(
     async (text: string, messageId?: string) => {
       unlockSafariAudio();
@@ -415,7 +439,7 @@ export function RafeeqiApp() {
       try {
         await speakArabicText({
           text,
-          voiceName: preferences.voiceName,
+          voiceName: resolvedFemaleVoice,
           dialectName: activeDialect.name,
           speechLang: activeDialect.speechLang,
         });
@@ -423,7 +447,7 @@ export function RafeeqiApp() {
         setSpeakingMessageId((curr) => (curr === messageId ? null : curr));
       }
     },
-    [activeDialect.name, activeDialect.speechLang, preferences.voiceName]
+    [activeDialect.name, activeDialect.speechLang, resolvedFemaleVoice]
   );
 
   const sendTurn = useCallback(
@@ -437,7 +461,8 @@ export function RafeeqiApp() {
       fromHandsFreeLoop?: boolean;
       onSpeakingChange?: (speaking: boolean) => void;
     }) => {
-      if (!activeConversationId) return;
+      if (!activeConversationId || inFlightTurnRef.current) return;
+      inFlightTurnRef.current = true;
       const convId = activeConversationId;
 
       // Determine if this turn is asking for a word meaning (for 3-step rule)
@@ -516,10 +541,14 @@ export function RafeeqiApp() {
           throw new Error(data.error || "تعذر الاتصال برفيقي.");
         }
 
+        // If this was a voice clip with only silence/noise, ignore cleanly (no phantom bubble)
+        if (!options.text && (!data.userTranscript?.trim() || !data.reply?.trim())) {
+          return;
+        }
+
         // For voice utterances, add the transcribed user message now
         if (!options.text && data.userTranscript?.trim()) {
           const transcript = data.userTranscript.trim();
-          // Also check if spoken audio asked about a word to update attempt tracker
           const spokenIntent = detectVocabularyIntent(
             transcript,
             lastAskedWordRef.current
@@ -625,6 +654,7 @@ export function RafeeqiApp() {
             : "حدث خطأ في الاتصال. تأكد من إعداد GEMINI_API_KEY."
         );
       } finally {
+        inFlightTurnRef.current = false;
         setIsSending(false);
       }
     },
@@ -707,7 +737,7 @@ export function RafeeqiApp() {
   const voice = useVoiceSession({
     mode: preferences.voiceMode,
     dialect: activeDialect,
-    voiceName: preferences.voiceName,
+    voiceName: resolvedFemaleVoice,
     vadSilenceMs: preferences.vadSilenceMs,
     onAudioUtterance: handleVoiceUtterance,
     onLiveTranscript: handleLiveTranscript,

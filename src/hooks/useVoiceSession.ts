@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  blobToBase64,
+  encodeFloat32ChunksToWavBase64,
   enqueueLivePcmChunk,
   float32ToBase64Pcm16,
-  getPreferredRecordingMimeType,
   getSharedAudioContext,
   stopAllAudioPlayback,
   unlockSafariAudio,
@@ -24,10 +23,17 @@ interface UseVoiceSessionOptions {
   /** Called in VAD mode whenever a completed spoken utterance is captured */
   onAudioUtterance: (audioBase64: string, mimeType: string) => Promise<void>;
   /** Called in Gemini Live mode as real-time transcripts arrive */
-  onLiveTranscript?: (role: "user" | "assistant", text: string, isFinal: boolean) => void;
+  onLiveTranscript?: (
+    role: "user" | "assistant",
+    text: string,
+    isFinal: boolean
+  ) => void;
   /** Called if Live mode is unavailable and automatically falls back to Smart VAD */
   onNotice?: (message: string) => void;
 }
+
+const PRE_ROLL_MS = 850;
+const POST_SPEECH_COOLDOWN_MS = 700;
 
 export function useVoiceSession({
   mode,
@@ -42,22 +48,34 @@ export function useVoiceSession({
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Keep latest callbacks in refs so the long-lived audio processor never uses stale closures
+  const onAudioUtteranceRef = useRef(onAudioUtterance);
+  onAudioUtteranceRef.current = onAudioUtterance;
+  const onLiveTranscriptRef = useRef(onLiveTranscript);
+  onLiveTranscriptRef.current = onLiveTranscript;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
+  const vadSilenceMsRef = useRef(vadSilenceMs);
+  vadSilenceMsRef.current = vadSilenceMs;
+
   const isActiveRef = useRef(false);
   const stateRef = useRef<VoiceSessionState>("idle");
   const mediaStreamRef = useRef<MediaStream | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const rafIdRef = useRef<number | null>(null);
-  const noiseFloorRef = useRef<number>(0.015);
+  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const silentGainRef = useRef<GainNode | null>(null);
+
+  // Pre-roll ring buffer & active speech capture buffers
+  const preRollChunksRef = useRef<Float32Array[]>([]);
+  const speechChunksRef = useRef<Float32Array[]>([]);
+  const noiseFloorRef = useRef<number>(0.012);
   const speechStartedAtRef = useRef<number>(0);
   const lastVoiceAtRef = useRef<number>(0);
   const isRecordingSpeechRef = useRef<boolean>(false);
+  const cooldownUntilRef = useRef<number>(0);
 
   // Gemini Live WebSocket refs
   const wsRef = useRef<WebSocket | null>(null);
-  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const liveUserBufferRef = useRef<string>("");
   const liveAssistantBufferRef = useRef<string>("");
 
@@ -67,29 +85,27 @@ export function useVoiceSession({
   }, []);
 
   const cleanupHardware = useCallback(() => {
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-
-    if (recorderRef.current && recorderRef.current.state !== "inactive") {
-      try {
-        recorderRef.current.stop();
-      } catch {
-        // Ignore
-      }
-    }
-    recorderRef.current = null;
-    chunksRef.current = [];
     isRecordingSpeechRef.current = false;
+    preRollChunksRef.current = [];
+    speechChunksRef.current = [];
 
     if (scriptProcessorRef.current) {
       try {
+        scriptProcessorRef.current.onaudioprocess = null;
         scriptProcessorRef.current.disconnect();
       } catch {
         // Ignore
       }
       scriptProcessorRef.current = null;
+    }
+
+    if (silentGainRef.current) {
+      try {
+        silentGainRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      silentGainRef.current = null;
     }
 
     if (wsRef.current) {
@@ -109,7 +125,6 @@ export function useVoiceSession({
       }
       micSourceRef.current = null;
     }
-    analyserRef.current = null;
 
     if (mediaStreamRef.current) {
       for (const track of mediaStreamRef.current.getTracks()) {
@@ -129,7 +144,9 @@ export function useVoiceSession({
   }, [cleanupHardware, updateState]);
 
   /**
-   * Starts the Smart VAD hands-free microphone monitoring & utterance loop.
+   * Starts the Smart VAD hands-free microphone loop with an 850ms continuous
+   * PCM pre-roll ring buffer -> 16kHz WAV encoder.
+   * Captures 100% of the first word with zero MediaRecorder startup delay.
    */
   const startVadLoop = useCallback(async () => {
     const ctx = getSharedAudioContext();
@@ -156,144 +173,140 @@ export function useVoiceSession({
 
     mediaStreamRef.current = stream;
     const source = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.78;
-    source.connect(analyser);
+    const bufferSize = 2048; // ~42ms per frame at 48kHz for snappy onset detection
+    const processor = ctx.createScriptProcessor(bufferSize, 1, 1);
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0; // Mute output so mic never feeds back into speakers
 
     micSourceRef.current = source;
-    analyserRef.current = analyser;
+    scriptProcessorRef.current = processor;
+    silentGainRef.current = silentGain;
 
-    const mimeType = getPreferredRecordingMimeType();
-    const timeDomain = new Float32Array(analyser.fftSize);
-    noiseFloorRef.current = 0.014;
+    const sampleRate = ctx.sampleRate || 48000;
+    const maxPreRollFrames = Math.max(
+      6,
+      Math.ceil(((PRE_ROLL_MS / 1000) * sampleRate) / bufferSize)
+    );
+
+    noiseFloorRef.current = 0.012;
+    preRollChunksRef.current = [];
+    speechChunksRef.current = [];
+    isRecordingSpeechRef.current = false;
+    cooldownUntilRef.current = Date.now() + 250;
 
     updateState("listening");
 
-    const beginSpeechCapture = () => {
-      if (!mediaStreamRef.current || isRecordingSpeechRef.current) return;
-      try {
-        const recorder = mimeType
-          ? new MediaRecorder(mediaStreamRef.current, { mimeType })
-          : new MediaRecorder(mediaStreamRef.current);
-
-        chunksRef.current = [];
-        recorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) {
-            chunksRef.current.push(ev.data);
-          }
-        };
-
-        recorder.onstop = async () => {
-          const capturedChunks = chunksRef.current;
-          chunksRef.current = [];
-          const speechDurationMs = Date.now() - speechStartedAtRef.current;
-
-          // Ignore tiny accidental clicks or background thumps (< 380ms)
-          if (
-            !isActiveRef.current ||
-            capturedChunks.length === 0 ||
-            speechDurationMs < 380
-          ) {
-            if (isActiveRef.current && stateRef.current !== "thinking") {
-              updateState("listening");
-            }
-            return;
-          }
-
-          const finalMime = recorder.mimeType || mimeType || "audio/mp4";
-          const blob = new Blob(capturedChunks, { type: finalMime });
-          if (blob.size < 1200) {
-            if (isActiveRef.current) updateState("listening");
-            return;
-          }
-
-          updateState("thinking");
-          try {
-            const base64 = await blobToBase64(blob);
-            // Strip codec params for Gemini inlineData mimeType compatibility
-            const cleanMime = finalMime.split(";")[0] || "audio/mp4";
-            await onAudioUtterance(base64, cleanMime);
-          } catch (err) {
-            console.error("[VAD] Utterance error:", err);
-            onNotice?.("تعذر معالجة الصوت، حاول التحدث مجدداً يا صديقي.");
-          } finally {
-            if (isActiveRef.current) {
-              updateState("listening");
-            }
-          }
-        };
-
-        recorder.start(150);
-        recorderRef.current = recorder;
-        isRecordingSpeechRef.current = true;
-        speechStartedAtRef.current = Date.now();
-        lastVoiceAtRef.current = Date.now();
-        updateState("hearing");
-      } catch (err) {
-        console.error("[VAD] MediaRecorder start failed:", err);
+    const flushCapturedSpeech = async (chunksToSend: Float32Array[]) => {
+      if (!isActiveRef.current || chunksToSend.length === 0) {
+        if (isActiveRef.current) updateState("listening");
+        return;
       }
-    };
 
-    const finishSpeechCapture = () => {
-      if (!isRecordingSpeechRef.current) return;
-      isRecordingSpeechRef.current = false;
-      if (recorderRef.current && recorderRef.current.state === "recording") {
-        try {
-          recorderRef.current.stop();
-        } catch {
-          // Ignore
+      updateState("thinking");
+      try {
+        const wavBase64 = encodeFloat32ChunksToWavBase64(
+          chunksToSend,
+          sampleRate,
+          16000
+        );
+        await onAudioUtteranceRef.current(wavBase64, "audio/wav");
+      } catch (err) {
+        console.error("[VAD] Utterance error:", err);
+        onNoticeRef.current?.("تعذر معالجة الصوت، حاول التحدث مجدداً.");
+      } finally {
+        if (isActiveRef.current) {
+          preRollChunksRef.current = [];
+          cooldownUntilRef.current = Date.now() + POST_SPEECH_COOLDOWN_MS;
+          updateState("listening");
         }
       }
     };
 
-    const tick = () => {
-      if (!isActiveRef.current || !analyserRef.current) return;
+    processor.onaudioprocess = (audioEvent) => {
+      if (!isActiveRef.current) return;
 
-      analyserRef.current.getFloatTimeDomainData(timeDomain);
+      const input = audioEvent.inputBuffer.getChannelData(0);
+      // Copy frame because browsers reuse the underlying AudioBuffer
+      const frame = new Float32Array(input.length);
+      frame.set(input);
+
       let sumSquares = 0;
-      for (let i = 0; i < timeDomain.length; i++) {
-        const v = timeDomain[i];
+      for (let i = 0; i < frame.length; i++) {
+        const v = frame[i];
         sumSquares += v * v;
       }
-      const rms = Math.sqrt(sumSquares / timeDomain.length);
-      const normalized = Math.min(1, rms * 7.5);
-      setAudioLevel(normalized);
+      const rms = Math.sqrt(sumSquares / frame.length);
+      setAudioLevel(Math.min(1, rms * 8));
 
       const current = stateRef.current;
       const now = Date.now();
 
-      if (current === "listening" || current === "hearing") {
-        // Slowly adapt ambient noise floor when user isn't speaking
-        if (!isRecordingSpeechRef.current) {
-          noiseFloorRef.current =
-            noiseFloorRef.current * 0.96 + Math.min(rms, 0.05) * 0.04;
-        }
-
-        const startThreshold = Math.max(0.026, noiseFloorRef.current * 2.4);
-        const continueThreshold = Math.max(0.018, noiseFloorRef.current * 1.7);
-
-        if (!isRecordingSpeechRef.current) {
-          if (rms > startThreshold) {
-            beginSpeechCapture();
-          }
-        } else {
-          if (rms > continueThreshold) {
-            lastVoiceAtRef.current = now;
-          } else if (now - lastVoiceAtRef.current > vadSilenceMs) {
-            finishSpeechCapture();
-          } else if (now - speechStartedAtRef.current > 24000) {
-            // Safety cap at 24 seconds per continuous utterance
-            finishSpeechCapture();
-          }
-        }
+      // While AI is thinking/speaking or cooling down from speaker reverb, discard mic input
+      if (
+        current !== "listening" &&
+        current !== "hearing"
+      ) {
+        preRollChunksRef.current = [];
+        return;
       }
 
-      rafIdRef.current = requestAnimationFrame(tick);
+      if (now < cooldownUntilRef.current) {
+        preRollChunksRef.current = [];
+        return;
+      }
+
+      if (!isRecordingSpeechRef.current) {
+        // Maintain rolling 850ms pre-roll buffer so the very first syllable is ALWAYS captured
+        preRollChunksRef.current.push(frame);
+        if (preRollChunksRef.current.length > maxPreRollFrames) {
+          preRollChunksRef.current.shift();
+        }
+
+        // Gently adapt ambient noise floor
+        noiseFloorRef.current =
+          noiseFloorRef.current * 0.96 + Math.min(rms, 0.04) * 0.04;
+
+        const startThreshold = Math.max(0.017, noiseFloorRef.current * 2.1);
+
+        if (rms > startThreshold) {
+          // Speech started! Prepend the full 850ms pre-roll buffer immediately
+          isRecordingSpeechRef.current = true;
+          speechChunksRef.current = [...preRollChunksRef.current];
+          preRollChunksRef.current = [];
+          speechStartedAtRef.current = now;
+          lastVoiceAtRef.current = now;
+          updateState("hearing");
+        }
+      } else {
+        speechChunksRef.current.push(frame);
+
+        const continueThreshold = Math.max(0.013, noiseFloorRef.current * 1.55);
+        if (rms > continueThreshold) {
+          lastVoiceAtRef.current = now;
+        } else if (
+          now - lastVoiceAtRef.current > vadSilenceMsRef.current ||
+          now - speechStartedAtRef.current > 24000
+        ) {
+          const speechDurationMs = now - speechStartedAtRef.current;
+          const captured = speechChunksRef.current;
+          speechChunksRef.current = [];
+          isRecordingSpeechRef.current = false;
+
+          // Ignore tiny accidental clicks (< 320ms)
+          if (speechDurationMs < 320) {
+            updateState("listening");
+            return;
+          }
+
+          void flushCapturedSpeech(captured);
+        }
+      }
     };
 
-    rafIdRef.current = requestAnimationFrame(tick);
-  }, [onAudioUtterance, onNotice, updateState, vadSilenceMs]);
+    source.connect(processor);
+    processor.connect(silentGain);
+    silentGain.connect(ctx.destination);
+  }, [updateState]);
 
   /**
    * Starts Gemini Multimodal Live API WebSocket voice-to-voice session using
@@ -316,7 +329,7 @@ export function useVoiceSession({
     };
 
     if (!tokenData.supported || !tokenData.token) {
-      onNotice?.(
+      onNoticeRef.current?.(
         "الوضع الصوتي الفوري غير مفعّل حالياً، تم التحويل تلقائياً إلى الاستماع الذكي (VAD)."
       );
       await startVadLoop();
@@ -370,17 +383,18 @@ export function useVoiceSession({
         if (msg.setupComplete) {
           updateState("listening");
 
-          // Begin streaming 16kHz PCM mic frames
           const source = ctx.createMediaStreamSource(stream);
           const processor = ctx.createScriptProcessor(4096, 1, 1);
+          const silentGain = ctx.createGain();
+          silentGain.gain.value = 0;
           micSourceRef.current = source;
           scriptProcessorRef.current = processor;
+          silentGainRef.current = silentGain;
 
           processor.onaudioprocess = (audioEvent) => {
             if (!isActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
             const input = audioEvent.inputBuffer.getChannelData(0);
 
-            // Compute mic level for central orb
             let sum = 0;
             for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
             const rms = Math.sqrt(sum / input.length);
@@ -402,26 +416,33 @@ export function useVoiceSession({
           };
 
           source.connect(processor);
-          processor.connect(ctx.destination);
+          processor.connect(silentGain);
+          silentGain.connect(ctx.destination);
           return;
         }
 
         const serverContent = msg.serverContent;
         if (!serverContent) return;
 
-        // Input transcription (user's live Arabic speech)
         if (serverContent.inputTranscription?.text) {
           liveUserBufferRef.current += serverContent.inputTranscription.text;
-          onLiveTranscript?.("user", liveUserBufferRef.current, false);
+          onLiveTranscriptRef.current?.(
+            "user",
+            liveUserBufferRef.current,
+            false
+          );
         }
 
-        // Output transcription (Rafeeqi's live Arabic speech)
         if (serverContent.outputTranscription?.text) {
-          liveAssistantBufferRef.current += serverContent.outputTranscription.text;
-          onLiveTranscript?.("assistant", liveAssistantBufferRef.current, false);
+          liveAssistantBufferRef.current +=
+            serverContent.outputTranscription.text;
+          onLiveTranscriptRef.current?.(
+            "assistant",
+            liveAssistantBufferRef.current,
+            false
+          );
         }
 
-        // Streaming 24kHz PCM audio reply
         const parts = serverContent.modelTurn?.parts || [];
         for (const part of parts) {
           if (part.inlineData?.data) {
@@ -439,11 +460,15 @@ export function useVoiceSession({
 
         if (serverContent.turnComplete) {
           if (liveUserBufferRef.current.trim()) {
-            onLiveTranscript?.("user", liveUserBufferRef.current.trim(), true);
+            onLiveTranscriptRef.current?.(
+              "user",
+              liveUserBufferRef.current.trim(),
+              true
+            );
             liveUserBufferRef.current = "";
           }
           if (liveAssistantBufferRef.current.trim()) {
-            onLiveTranscript?.(
+            onLiveTranscriptRef.current?.(
               "assistant",
               liveAssistantBufferRef.current.trim(),
               true
@@ -459,7 +484,7 @@ export function useVoiceSession({
     ws.onerror = async () => {
       if (!isActiveRef.current) return;
       cleanupHardware();
-      onNotice?.(
+      onNoticeRef.current?.(
         "تعذر الاتصال بالصوت الفوري، جرى التبديل إلى الاستماع الذكي تلقائياً."
       );
       await startVadLoop();
@@ -474,8 +499,6 @@ export function useVoiceSession({
   }, [
     cleanupHardware,
     dialect,
-    onLiveTranscript,
-    onNotice,
     startVadLoop,
     stopSession,
     updateState,
@@ -486,23 +509,22 @@ export function useVoiceSession({
    * Called synchronously from the user's tap on the central Voice Orb.
    */
   const toggleSession = useCallback(async () => {
-    // 1. Unlock iOS Safari AudioContext synchronously inside user gesture
     unlockSafariAudio();
 
-    // If AI is currently speaking, tapping acts as barge-in (interrupt & listen)
+    // Barge-in: if AI is speaking, interrupt immediately and listen
     if (isActiveRef.current && stateRef.current === "speaking") {
       stopAllAudioPlayback();
+      preRollChunksRef.current = [];
+      cooldownUntilRef.current = Date.now() + 180;
       updateState("listening");
       return;
     }
 
-    // If active, pause/stop the hands-free loop
     if (isActiveRef.current) {
       stopSession();
       return;
     }
 
-    // Start new hands-free conversation session
     setErrorMessage(null);
     isActiveRef.current = true;
     updateState("connecting");
@@ -533,18 +555,21 @@ export function useVoiceSession({
     updateState,
   ]);
 
-  /**
-   * Allows parent component to reflect AI speaking state cleanly during VAD playback.
-   */
   const setSpeakingState = useCallback(
     (speaking: boolean) => {
       if (!isActiveRef.current) return;
-      updateState(speaking ? "speaking" : "listening");
+      if (speaking) {
+        preRollChunksRef.current = [];
+        updateState("speaking");
+      } else {
+        preRollChunksRef.current = [];
+        cooldownUntilRef.current = Date.now() + POST_SPEECH_COOLDOWN_MS;
+        updateState("listening");
+      }
     },
     [updateState]
   );
 
-  // Stop hardware cleanly on unmount
   useEffect(() => {
     return () => {
       isActiveRef.current = false;

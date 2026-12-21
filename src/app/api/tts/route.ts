@@ -10,17 +10,18 @@ interface TtsRequestBody {
   dialectName?: string;
 }
 
-const ALLOWED_VOICES = new Set([
-  "Sulafat",
+/**
+ * Curated female Gemini Neural voices for consistent gender & clear Arabic Tashkeel pronunciation.
+ */
+const FEMALE_VOICES = new Set([
   "Aoede",
-  "Puck",
-  "Charon",
   "Kore",
-  "Fenrir",
-  "Orus",
+  "Sulafat",
+  "Leda",
   "Zephyr",
-  "Achird",
 ]);
+
+const DEFAULT_FEMALE_VOICE = "Aoede";
 
 export async function POST(req: Request) {
   try {
@@ -35,15 +36,16 @@ export async function POST(req: Request) {
     }
 
     const voiceName =
-      body.voiceName && ALLOWED_VOICES.has(body.voiceName)
+      body.voiceName && FEMALE_VOICES.has(body.voiceName)
         ? body.voiceName
-        : "Sulafat";
+        : DEFAULT_FEMALE_VOICE;
 
     const ai = getGeminiClient();
 
+    // Explicit feminine Arabic instruction prevents Gemini TTS from drifting into a male register
     const stylePrompt = body.dialectName
-      ? `اقرأ النص العربي التالي بصوت صديق دافئ وطبيعي وواضح بلهجة (${body.dialectName}) دون إضافة أي كلمات من عندك:\n\n${text}`
-      : `اقرأ النص العربي التالي بصوت صديق دافئ وطبيعي وواضح دون إضافة أي كلمات من عندك:\n\n${text}`;
+      ? `اقرئي النص التالي بصوت امرأة عربية دافئة وواضحة ومستقرة النبرة بلهجة (${body.dialectName})، مع إخراج حركات التشكيل بدقة ووضوح، ودون إضافة أو حذف أي كلمة:\n\n${text}`
+      : `اقرئي النص التالي بصوت امرأة عربية دافئة وواضحة ومستقرة النبرة، مع إخراج حركات التشكيل بدقة ووضوح، ودون إضافة أو حذف أي كلمة:\n\n${text}`;
 
     const response = await ai.models.generateContent({
       model: GEMINI_MODELS.tts,
@@ -99,7 +101,7 @@ export async function POST(req: Request) {
     });
   } catch (error) {
     console.error("[/api/tts] Error:", error);
-    // Gracefully signal client to fall back to Web Speech API Arabic voice
+    // Gracefully signal client to fall back to Web Speech API female voice
     return NextResponse.json(
       {
         fallbackToWebSpeech: true,

@@ -64,7 +64,7 @@ export async function POST(req: Request) {
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
-                  voiceName: body.voiceName || "Sulafat",
+                  voiceName: body.voiceName || "Aoede",
                 },
               },
             },
