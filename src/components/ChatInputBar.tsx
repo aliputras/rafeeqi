@@ -49,11 +49,11 @@ export function ChatInputBar({
           <input
             id="rafeeqi-text-input"
             type="text"
-            dir="rtl"
+            dir="auto"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             disabled={disabled}
-            placeholder="اكتب بالعربية هنا في الأماكن الهادئة..."
+            placeholder="اكتب هنا بالعربية أو الإنجليزية... / Type in Arabic or English"
             className="h-11 w-full rounded-full border border-sand-200 dark:border-emeraldBrand-800 bg-sand-50 dark:bg-[#192823] px-4 text-[15px] text-ink-900 dark:text-sand-50 placeholder:text-ink-400 dark:placeholder:text-sand-400/70 focus:border-emeraldBrand-600 focus:bg-white dark:focus:bg-[#1E302A] focus:outline-none transition-colors"
           />
         </div>

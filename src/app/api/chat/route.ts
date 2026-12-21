@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Type } from "@google/genai";
 import { getGeminiClient, GEMINI_MODELS } from "@/lib/gemini-server";
 import { buildRafeeqiSystemInstruction } from "@/lib/prompts";
+import { clampPercent, clampProgressDelta } from "@/lib/proficiency";
 import type { ChatApiRequest, ChatApiResponse } from "@/types/rafeeqi";
 
 export const runtime = "nodejs";
@@ -18,10 +19,14 @@ export async function POST(req: Request) {
       );
     }
 
+    const currentPercent = clampPercent(body.arabicLevelPercent ?? 0);
     const ai = getGeminiClient();
 
     const systemInstruction = buildRafeeqiSystemInstruction({
       dialect: body.dialect,
+      arabicLevelPercent: currentPercent,
+      currentTopic: body.currentTopic,
+      requestNewTopic: body.requestNewTopic,
       vocabAttempts: body.vocabAttempts,
       activeLookupWord: body.activeLookupWord,
       activeLookupAttempt: body.activeLookupAttempt,
@@ -34,7 +39,7 @@ export async function POST(req: Request) {
       parts: [{ text: turn.content }],
     }));
 
-    // Build current user turn (either audio blob for hands-free VAD or typed Arabic text)
+    // Build current user turn (either audio blob for hands-free VAD or typed text)
     const userParts: Array<
       | { text: string }
       | { inlineData: { mimeType: string; data: string } }
@@ -48,7 +53,7 @@ export async function POST(req: Request) {
         },
       });
       userParts.push({
-        text: "اسْتَمِعْ إِلَى التَّسْجِيلِ الصَّوْتِيِّ لِصَدِيقِكَ. اكْتُبْ تَفْرِيغَ كَلَامِهِ بِدِقَّةٍ فِي حَقْلِ userTranscript، ثُمَّ رُدَّ عَلَيْهِ بِصِفَتِكَ «رَفِيقِي» بِتَشْكِيلٍ كَامِلٍ فِي حَقْلِ reply.",
+        text: "Listen carefully to the user's audio (it may be English, Arabic, or a mix depending on their level). Write an accurate transcription in userTranscript, then reply as Rafeeqi following the exact percentage tier ratio and full Tashkeel on all Arabic words.",
       });
     } else if (body.message) {
       userParts.push({ text: body.message });
@@ -79,17 +84,27 @@ export async function POST(req: Request) {
             reply: {
               type: Type.STRING,
               description:
-                "Rafeeqi's warm Arabic response with FULL accurate Tashkeel (حركات التشكيل الكاملة), strictly following the persona, active dialect, and 3-step vocabulary definition rule.",
+                "Rafeeqi's warm, natural response matching the user's percentage tier ratio, with FULL accurate Tashkeel on EVERY Arabic word, avoiding repetitive formal greetings.",
+            },
+            progressDelta: {
+              type: Type.INTEGER,
+              description:
+                "Conservative proficiency percentage gain for this turn: 0, 1, 2, or 3 max based on the user's demonstrated Arabic usage and vocabulary.",
+            },
+            activeTopic: {
+              type: Type.STRING,
+              description:
+                "Short title of the active or newly introduced conversation topic, if changed or started; otherwise empty string.",
             },
             definedWord: {
               type: Type.STRING,
               description:
-                "If a specific Arabic word was explained in this turn, return that Arabic word with full Tashkeel; otherwise empty string.",
+                "If a specific Arabic word was explicitly explained in this turn, return that Arabic word with full Tashkeel; otherwise empty string.",
             },
             definitionSummary: {
               type: Type.STRING,
               description:
-                "If a word was explained, a concise 1-sentence Arabic meaning with Tashkeel suitable for saving in the Vocabulary Notebook; otherwise empty string.",
+                "If a word was explained, a concise 1-sentence meaning suitable for saving in the Vocabulary Notebook; otherwise empty string.",
             },
             definitionAttemptUsed: {
               type: Type.INTEGER,
@@ -99,7 +114,7 @@ export async function POST(req: Request) {
             gentleTip: {
               type: Type.STRING,
               description:
-                "Optional brief, warm Arabic phrasing/sarf tip with Tashkeel ONLY when the user made a notable mistake and a tiny hint helps; otherwise empty string.",
+                "Optional brief, warm phrasing/sarf tip ONLY when the user made a notable mistake and a tiny hint helps; otherwise empty string.",
             },
           },
           required: ["reply"],
@@ -114,6 +129,8 @@ export async function POST(req: Request) {
       const json = JSON.parse(rawText) as {
         userTranscript?: string;
         reply?: string;
+        progressDelta?: number;
+        activeTopic?: string;
         definedWord?: string;
         definitionSummary?: string;
         definitionAttemptUsed?: number;
@@ -131,7 +148,9 @@ export async function POST(req: Request) {
         userTranscript: json.userTranscript?.trim() || body.message || "",
         reply:
           json.reply?.trim() ||
-          "عَفْوًا يَا صَدِيقِي، لَمْ أَسْمَعْكَ جَيِّدًا، هَلْ يُمْكِنُكَ أَنْ تُعِيدَ ذَلِكَ بِالْعَرَبِيَّةِ؟",
+          "عَفْوًا، لَمْ أَسْمَعْكَ جَيِّدًا — could you try saying that again?",
+        progressDelta: clampProgressDelta(currentPercent, json.progressDelta),
+        activeTopic: json.activeTopic?.trim() || undefined,
         definedWord: json.definedWord?.trim() || undefined,
         definitionSummary: json.definitionSummary?.trim() || undefined,
         definitionAttemptUsed: attempt,
@@ -142,7 +161,8 @@ export async function POST(req: Request) {
         userTranscript: body.message || "",
         reply:
           rawText ||
-          "عَفْوًا يَا صَدِيقِي، حَدَثَ خَلَلٌ بَسِيطٌ. تَفَضَّلْ بِالمُحَاوَلَةِ مَرَّةً أُخْرَى.",
+          "Sorry, I missed that for a second — let's try again!",
+        progressDelta: 0,
       };
     }
 

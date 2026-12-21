@@ -27,6 +27,10 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   vadSilenceMs: 1250,
   darkMode: false,
   customDialects: [],
+  arabicLevelPercent: 0,
+  hasCompletedEvaluation: false,
+  currentTopic: "",
+  lastTopicDate: "",
 };
 
 // ============================================================================
@@ -191,6 +195,7 @@ export async function saveMessage(
     payload.definitionAttemptUsed = message.definitionAttemptUsed;
   }
   if (message.gentleTip) payload.gentleTip = message.gentleTip;
+  if (message.tierUpgradedTo) payload.tierUpgradedTo = message.tierUpgradedTo;
 
   await setDoc(ref, payload, { merge: true });
 }

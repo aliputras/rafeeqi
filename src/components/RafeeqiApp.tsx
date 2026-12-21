@@ -2,12 +2,14 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Award,
   BookMarked,
   Cloud,
   CloudOff,
   Maximize2,
   Minimize2,
   Moon,
+  RefreshCw,
   Sparkles,
   Sun,
 } from "lucide-react";
@@ -39,17 +41,28 @@ import {
   toggleVocabularyMastered,
   upsertConversation,
 } from "@/lib/firestore";
+import {
+  buildOpeningMessage,
+  clampPercent,
+  getTierFromPercent,
+  getTierMetadata,
+  getTodayDateKey,
+  pickDailyTopic,
+  PROFICIENCY_TIERS,
+} from "@/lib/proficiency";
 import type {
   ChatApiResponse,
   ChatMessage,
   ConversationThread,
   DialectPreset,
+  ProficiencyTier,
   UserPreferences,
   VocabularyEntry,
 } from "@/types/rafeeqi";
 import { DialectSwitcher } from "./DialectSwitcher";
 import { AddDialectModal } from "./AddDialectModal";
 import { AuthModal } from "./AuthModal";
+import { LevelEvaluationModal } from "./LevelEvaluationModal";
 import { VoiceOrb } from "./VoiceOrb";
 import { MessageBubble } from "./MessageBubble";
 import { ChatInputBar } from "./ChatInputBar";
@@ -66,11 +79,15 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function makeWelcomeMessage(dialect: DialectPreset): ChatMessage {
+function makeWelcomeMessage(
+  dialect: DialectPreset,
+  percent: number,
+  topic: string
+): ChatMessage {
   return {
-    id: `welcome_${dialect.id}`,
+    id: `welcome_${dialect.id}_${percent}`,
     role: "assistant",
-    content: dialect.greetingWithTashkeel,
+    content: buildOpeningMessage(percent, dialect, topic),
     dialectId: dialect.id,
     createdAt: Date.now(),
   };
@@ -82,6 +99,7 @@ export function RafeeqiApp() {
   // Core synced state
   const [preferences, setPreferences] =
     useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
   const [conversations, setConversations] = useState<ConversationThread[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string>("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -102,6 +120,7 @@ export function RafeeqiApp() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [addDialectOpen, setAddDialectOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [levelModalOpen, setLevelModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -138,6 +157,23 @@ export function RafeeqiApp() {
     document.documentElement.classList.toggle("dark", preferences.darkMode);
   }, [preferences.darkMode]);
 
+  const activeTierMeta = useMemo(
+    () => getTierMetadata(preferences.arabicLevelPercent),
+    [preferences.arabicLevelPercent]
+  );
+
+  const activeTopic = useMemo(() => {
+    const today = getTodayDateKey();
+    if (preferences.currentTopic && preferences.lastTopicDate === today) {
+      return preferences.currentTopic;
+    }
+    return pickDailyTopic(preferences.arabicLevelPercent);
+  }, [
+    preferences.arabicLevelPercent,
+    preferences.currentTopic,
+    preferences.lastTopicDate,
+  ]);
+
   // ============================================================================
   // Persistence & Real-Time Cross-Device Sync (Firestore when signed in,
   // LocalStorage fallback when offline/local)
@@ -147,6 +183,7 @@ export function RafeeqiApp() {
     if (user) {
       const unsubPrefs = subscribeUserPreferences(user.uid, (prefs) => {
         setPreferences(prefs);
+        setPrefsHydrated(true);
       });
       const unsubVocab = subscribeVocabulary(user.uid, (items) => {
         setVocabulary(items);
@@ -195,6 +232,7 @@ export function RafeeqiApp() {
         if (parsed.length > 0) {
           setConversations(parsed);
           setActiveConversationId(parsed[0].id);
+          setPrefsHydrated(true);
           return;
         }
       }
@@ -212,7 +250,15 @@ export function RafeeqiApp() {
     };
     setConversations([firstThread]);
     setActiveConversationId(firstId);
+    setPrefsHydrated(true);
   }, [user]);
+
+  // Open the progressive Arabic level evaluation test automatically on first visit
+  useEffect(() => {
+    if (prefsHydrated && !preferences.hasCompletedEvaluation) {
+      setLevelModalOpen(true);
+    }
+  }, [prefsHydrated, preferences.hasCompletedEvaluation]);
 
   // Subscribe to messages for the active conversation
   useEffect(() => {
@@ -224,7 +270,13 @@ export function RafeeqiApp() {
         activeConversationId,
         (cloudMessages) => {
           if (cloudMessages.length === 0) {
-            setMessages([makeWelcomeMessage(activeDialect)]);
+            setMessages([
+              makeWelcomeMessage(
+                activeDialect,
+                preferences.arabicLevelPercent,
+                activeTopic
+              ),
+            ]);
           } else {
             setMessages(cloudMessages);
           }
@@ -240,14 +292,28 @@ export function RafeeqiApp() {
       if (raw) {
         const parsed = JSON.parse(raw) as ChatMessage[];
         setMessages(
-          parsed.length > 0 ? parsed : [makeWelcomeMessage(activeDialect)]
+          parsed.length > 0
+            ? parsed
+            : [
+                makeWelcomeMessage(
+                  activeDialect,
+                  preferences.arabicLevelPercent,
+                  activeTopic
+                ),
+              ]
         );
         return;
       }
     } catch {
       // Ignore
     }
-    setMessages([makeWelcomeMessage(activeDialect)]);
+    setMessages([
+      makeWelcomeMessage(
+        activeDialect,
+        preferences.arabicLevelPercent,
+        activeTopic
+      ),
+    ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeConversationId, user]);
 
@@ -367,6 +433,7 @@ export function RafeeqiApp() {
       audioMimeType?: string;
       source: "voice" | "text" | "word-lookup";
       explicitLookupWord?: string;
+      requestNewTopic?: boolean;
       fromHandsFreeLoop?: boolean;
       onSpeakingChange?: (speaking: boolean) => void;
     }) => {
@@ -431,6 +498,9 @@ export function RafeeqiApp() {
             audioBase64: options.audioBase64,
             audioMimeType: options.audioMimeType,
             dialect: activeDialect,
+            arabicLevelPercent: preferences.arabicLevelPercent,
+            currentTopic: activeTopic,
+            requestNewTopic: options.requestNewTopic,
             history: realHistory.slice(-16).map((m) => ({
               role: m.role,
               content: m.content,
@@ -480,6 +550,36 @@ export function RafeeqiApp() {
           );
         }
 
+        // Apply gradual percentage progression & detect tier boundary crossings
+        let tierUpgradedTo: ProficiencyTier | undefined;
+        const delta = data.progressDelta ?? 0;
+        const prefUpdates: Partial<UserPreferences> = {};
+
+        if (delta > 0) {
+          const prevPercent = clampPercent(preferences.arabicLevelPercent);
+          const nextPercent = clampPercent(prevPercent + delta);
+          const prevTier = getTierFromPercent(prevPercent);
+          const nextTier = getTierFromPercent(nextPercent);
+
+          prefUpdates.arabicLevelPercent = nextPercent;
+          if (nextTier !== prevTier) {
+            tierUpgradedTo = nextTier;
+            const newMeta = PROFICIENCY_TIERS[nextTier];
+            showToast(
+              `Level Up! ${newMeta.labelEn} (${newMeta.labelAr}) · ${nextPercent}%`
+            );
+          }
+        }
+
+        if (data.activeTopic) {
+          prefUpdates.currentTopic = data.activeTopic;
+          prefUpdates.lastTopicDate = getTodayDateKey();
+        }
+
+        if (Object.keys(prefUpdates).length > 0) {
+          updatePreferences(prefUpdates);
+        }
+
         // If AI defined a word, keep attempt tracker synced
         if (data.definedWord) {
           const key = normalizeArabicWord(data.definedWord);
@@ -504,6 +604,7 @@ export function RafeeqiApp() {
           definitionSummary: data.definitionSummary,
           definitionAttemptUsed: data.definitionAttemptUsed,
           gentleTip: data.gentleTip,
+          tierUpgradedTo,
         };
         persistMessage(convId, assistantMsg);
 
@@ -530,10 +631,13 @@ export function RafeeqiApp() {
     [
       activeConversationId,
       activeDialect,
+      activeTopic,
       persistMessage,
+      preferences.arabicLevelPercent,
       preferences.autoSpeak,
       showToast,
       speakReply,
+      updatePreferences,
       vocabAttempts,
     ]
   );
@@ -726,12 +830,24 @@ export function RafeeqiApp() {
       // Update welcome greeting if conversation hasn't started yet
       setMessages((prev) => {
         if (prev.length === 1 && prev[0].id.startsWith("welcome_")) {
-          return [makeWelcomeMessage(target)];
+          return [
+            makeWelcomeMessage(
+              target,
+              preferences.arabicLevelPercent,
+              activeTopic
+            ),
+          ];
         }
         return prev;
       });
     },
-    [allDialects, showToast, updatePreferences]
+    [
+      activeTopic,
+      allDialects,
+      preferences.arabicLevelPercent,
+      showToast,
+      updatePreferences,
+    ]
   );
 
   const handleAddCustomDialect = useCallback(
@@ -744,12 +860,24 @@ export function RafeeqiApp() {
       showToast(`تمت إضافة لهجة «${dialect.name}» وحفظها في ملفك`);
       setMessages((prev) => {
         if (prev.length === 1 && prev[0].id.startsWith("welcome_")) {
-          return [makeWelcomeMessage(dialect)];
+          return [
+            makeWelcomeMessage(
+              dialect,
+              preferences.arabicLevelPercent,
+              activeTopic
+            ),
+          ];
         }
         return prev;
       });
     },
-    [preferences.customDialects, showToast, updatePreferences]
+    [
+      activeTopic,
+      preferences.arabicLevelPercent,
+      preferences.customDialects,
+      showToast,
+      updatePreferences,
+    ]
   );
 
   const handleRemoveCustomDialect = useCallback(
@@ -788,10 +916,16 @@ export function RafeeqiApp() {
       upsertConversation(user.uid, thread).catch(() => {});
     }
     setActiveConversationId(id);
-    setMessages([makeWelcomeMessage(activeDialect)]);
+    setMessages([
+      makeWelcomeMessage(
+        activeDialect,
+        preferences.arabicLevelPercent,
+        activeTopic
+      ),
+    ]);
     setVocabAttempts({});
     lastAskedWordRef.current = undefined;
-  }, [activeDialect, user]);
+  }, [activeDialect, activeTopic, preferences.arabicLevelPercent, user]);
 
   const handleDeleteConversation = useCallback(
     (id: string) => {
@@ -812,6 +946,74 @@ export function RafeeqiApp() {
     },
     [activeConversationId, user]
   );
+
+  const handleCompleteEvaluation = useCallback(
+    (newPercent: number) => {
+      const clamped = clampPercent(newPercent);
+      const freshTopic = pickDailyTopic(clamped);
+      const today = getTodayDateKey();
+      const meta = getTierMetadata(clamped);
+
+      updatePreferences({
+        arabicLevelPercent: clamped,
+        hasCompletedEvaluation: true,
+        currentTopic: freshTopic,
+        lastTopicDate: today,
+      });
+      setLevelModalOpen(false);
+      showToast(`Level set: ${meta.labelEn} (${meta.labelAr}) · ${clamped}%`);
+
+      // Refresh opening message if conversation hasn't started yet
+      setMessages((prev) => {
+        if (prev.length === 1 && prev[0].id.startsWith("welcome_")) {
+          return [makeWelcomeMessage(activeDialect, clamped, freshTopic)];
+        }
+        return prev;
+      });
+    },
+    [activeDialect, showToast, updatePreferences]
+  );
+
+  const handleRequestNewTopic = useCallback(() => {
+    unlockSafariAudio();
+    const nextTopic = pickDailyTopic(preferences.arabicLevelPercent, activeTopic);
+    updatePreferences({
+      currentTopic: nextTopic,
+      lastTopicDate: getTodayDateKey(),
+    });
+
+    const hasRealChat = messagesRef.current.some(
+      (m) => !m.id.startsWith("welcome_")
+    );
+    if (!hasRealChat) {
+      setMessages([
+        makeWelcomeMessage(
+          activeDialect,
+          preferences.arabicLevelPercent,
+          nextTopic
+        ),
+      ]);
+      showToast("Switched to a fresh topic");
+      return;
+    }
+
+    const promptText =
+      preferences.arabicLevelPercent < 50
+        ? `Let's switch to a new topic: ${nextTopic}`
+        : `لِنَنْتَقِلْ إِلَى مَوْضُوعٍ جَدِيدٍ: ${nextTopic}`;
+    sendTurn({
+      text: promptText,
+      source: "text",
+      requestNewTopic: true,
+    });
+  }, [
+    activeDialect,
+    activeTopic,
+    preferences.arabicLevelPercent,
+    sendTurn,
+    showToast,
+    updatePreferences,
+  ]);
 
   const hasStartedChat = messages.some((m) => !m.id.startsWith("welcome_"));
   const showCompactOrb = hasStartedChat && !orbExpanded;
@@ -847,6 +1049,22 @@ export function RafeeqiApp() {
 
           {/* Right/End Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Arabic Level & Percentage Pill (opens Evaluation & Progress Modal) */}
+            <button
+              id="level-pill-btn"
+              type="button"
+              onClick={() => setLevelModalOpen(true)}
+              aria-label="مستوى اللغة العربية وإعادة التقييم"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emeraldBrand-300/60 dark:border-emeraldBrand-700 bg-emeraldBrand-50 dark:bg-emeraldBrand-900/60 px-2.5 py-1.5 text-xs font-bold text-emeraldBrand-800 dark:text-emeraldBrand-200 hover:border-emeraldBrand-500 transition-colors"
+              title="عرض مستوى التقدم التدريجي أو إعادة اختبار الكلمات"
+            >
+              <Award className="h-3.5 w-3.5 text-emeraldBrand-600 dark:text-emeraldBrand-300" />
+              <span className="hidden sm:inline">{activeTierMeta.labelEn}</span>
+              <span dir="ltr" className="font-mono">
+                {preferences.arabicLevelPercent}%
+              </span>
+            </button>
+
             {/* Prominent Zero-Latency Tashkeel Toggle */}
             <button
               id="tashkeel-toggle-btn"
@@ -938,6 +1156,35 @@ export function RafeeqiApp() {
         onRemoveCustomDialect={handleRemoveCustomDialect}
       />
 
+      {/* Compact Daily Topic Strip + 1-Tap New Topic */}
+      <div className="border-b border-sand-200/80 dark:border-emeraldBrand-800/80 bg-white/75 dark:bg-[#0D2227]/85 px-3 sm:px-5 py-1.5">
+        <div className="mx-auto flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="shrink-0 rounded-md bg-emeraldBrand-50 dark:bg-emeraldBrand-900/70 px-2 py-0.5 text-[11px] font-bold text-emeraldBrand-700 dark:text-emeraldBrand-200">
+              {preferences.arabicLevelPercent < 50 ? "Today's Topic" : "موضوع اليوم"}
+            </span>
+            <span
+              dir="auto"
+              className="truncate text-ink-700 dark:text-sand-200 font-medium"
+            >
+              {activeTopic}
+            </span>
+          </div>
+          <button
+            id="new-topic-btn"
+            type="button"
+            disabled={isSending}
+            onClick={handleRequestNewTopic}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sand-200 dark:border-emeraldBrand-800 bg-sand-50 dark:bg-[#12333A] px-2.5 py-1 text-[11px] font-semibold text-emeraldBrand-700 dark:text-emeraldBrand-200 hover:border-emeraldBrand-500 disabled:opacity-50 transition-colors"
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>
+              {preferences.arabicLevelPercent < 50 ? "New Topic" : "موضوع جديد"}
+            </span>
+          </button>
+        </div>
+      </div>
+
       {/* ====================================================================
           MAIN RESPONSIVE WORKSPACE (iPad Split-View / iPhone Single Column)
       ==================================================================== */}
@@ -959,6 +1206,7 @@ export function RafeeqiApp() {
             onSpeakWord={(w) => speakReply(w)}
             onUpdatePreferences={updatePreferences}
             onOpenAuthModal={() => setAuthModalOpen(true)}
+            onOpenLevelModal={() => setLevelModalOpen(true)}
           />
         </div>
 
@@ -981,6 +1229,7 @@ export function RafeeqiApp() {
                 <MessageBubble
                   key={msg.id}
                   message={msg}
+                  dialectName={activeDialect.name}
                   tashkeelEnabled={preferences.tashkeelEnabled}
                   savedWordKeys={savedWordKeys}
                   vocabAttempts={vocabAttempts}
@@ -1110,11 +1359,24 @@ export function RafeeqiApp() {
                 setMobileDrawerOpen(false);
                 setAuthModalOpen(true);
               }}
+              onOpenLevelModal={() => {
+                setMobileDrawerOpen(false);
+                setLevelModalOpen(true);
+              }}
               onCloseMobile={() => setMobileDrawerOpen(false)}
             />
           </div>
         </div>
       )}
+
+      {/* Progressive Arabic Word-Matching Level Evaluation Modal */}
+      <LevelEvaluationModal
+        open={levelModalOpen}
+        currentPercent={preferences.arabicLevelPercent}
+        hasCompletedBefore={preferences.hasCompletedEvaluation}
+        onComplete={handleCompleteEvaluation}
+        onClose={() => setLevelModalOpen(false)}
+      />
 
       {/* Custom Dialect (+) Modal */}
       <AddDialectModal

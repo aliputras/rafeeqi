@@ -9,6 +9,9 @@
     "src/app/api/tts/route.ts": {
       "maxDuration": 25
     },
+    "src/app/api/define/route.ts": {
+      "maxDuration": 15
+    },
     "src/app/api/live-token/route.ts": {
       "maxDuration": 15
     }

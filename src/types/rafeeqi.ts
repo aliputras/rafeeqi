@@ -9,6 +9,26 @@ export type VoiceSessionState =
   | "speaking"
   | "error";
 
+export type ProficiencyTier = "beginner" | "intermediate" | "fluent" | "expert";
+
+export interface TierMetadata {
+  id: ProficiencyTier;
+  labelEn: string;
+  labelAr: string;
+  minPercent: number;
+  maxPercent: number;
+  summary: string;
+}
+
+export interface InlineWordDefinition {
+  word: string;
+  englishTranslation: string;
+  arabicMeaning: string;
+  partOfSpeech?: string;
+  root?: string;
+  usageNote?: string;
+}
+
 export interface DialectPreset {
   id: string;
   name: string;
@@ -35,6 +55,8 @@ export interface ChatMessage {
   definitionAttemptUsed?: 1 | 2 | 3;
   /** Optional warm subtle phrasing tip */
   gentleTip?: string;
+  /** Optional tier upgrade notice attached to this turn */
+  tierUpgradedTo?: ProficiencyTier;
 }
 
 export interface ConversationThread {
@@ -52,7 +74,7 @@ export interface VocabularyEntry {
   word: string;
   /** Normalized unvoweled key for deduplication and search */
   wordPlain: string;
-  /** Arabic explanation from Rafeeqi */
+  /** Arabic explanation or dictionary translation */
   explanation: string;
   /** Example sentence or source bubble context */
   contextSentence: string;
@@ -71,6 +93,14 @@ export interface UserPreferences {
   vadSilenceMs: number;
   darkMode: boolean;
   customDialects: DialectPreset[];
+  /** Gradual Arabic proficiency percentage (0-100%) */
+  arabicLevelPercent: number;
+  /** Whether the user has completed (or dismissed) the initial matching evaluation */
+  hasCompletedEvaluation: boolean;
+  /** Active conversation topic (rotates daily or on user request) */
+  currentTopic: string;
+  /** YYYY-MM-DD of the last daily topic rotation */
+  lastTopicDate: string;
 }
 
 export interface ChatApiRequest {
@@ -82,6 +112,12 @@ export interface ChatApiRequest {
     role: "user" | "assistant";
     content: string;
   }>;
+  /** Current user Arabic mastery percentage (0-100) */
+  arabicLevelPercent: number;
+  /** Current daily or user-requested topic */
+  currentTopic?: string;
+  /** If the user explicitly clicked "New Topic" */
+  requestNewTopic?: boolean;
   /** Tracks how many Arabic explanation attempts have already been given per normalized word */
   vocabAttempts: Record<string, number>;
   /** When the user tapped a specific word or followed up on one */
@@ -96,4 +132,8 @@ export interface ChatApiResponse {
   definitionSummary?: string;
   definitionAttemptUsed?: 1 | 2 | 3;
   gentleTip?: string;
+  /** Small gradual percentage increase judged by Rafeeqi (0-3 max per turn) */
+  progressDelta?: number;
+  /** Active or newly introduced conversation topic */
+  activeTopic?: string;
 }

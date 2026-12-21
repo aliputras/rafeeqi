@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  Award,
   BookMarked,
   CheckCircle2,
   Circle,
@@ -16,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { formatArabicDisplay, stripTashkeel } from "@/lib/arabic";
+import { getTierMetadata } from "@/lib/proficiency";
 import type {
   ConversationThread,
   UserPreferences,
@@ -37,6 +39,7 @@ interface SidebarPanelProps {
   onSpeakWord: (text: string) => void;
   onUpdatePreferences: (partial: Partial<UserPreferences>) => void;
   onOpenAuthModal: () => void;
+  onOpenLevelModal: () => void;
   onCloseMobile?: () => void;
 }
 
@@ -63,8 +66,10 @@ export function SidebarPanel({
   onSpeakWord,
   onUpdatePreferences,
   onOpenAuthModal,
+  onOpenLevelModal,
   onCloseMobile,
 }: SidebarPanelProps) {
+  const tierMeta = getTierMetadata(preferences.arabicLevelPercent);
   const [activeTab, setActiveTab] = useState<"vocab" | "history" | "settings">(
     "vocab"
   );
@@ -326,6 +331,41 @@ export function SidebarPanel({
 
         {activeTab === "settings" && (
           <div className="space-y-4">
+            {/* Arabic Level & Gradual Percentage Card */}
+            <div className="rounded-xl border border-emeraldBrand-300/50 dark:border-emeraldBrand-800 bg-white dark:bg-[#102B31] p-3.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Award className="h-4 w-4 text-emeraldBrand-600 dark:text-emeraldBrand-300" />
+                  <span className="text-xs font-bold text-ink-900 dark:text-sand-50">
+                    {tierMeta.labelEn} · {tierMeta.labelAr}
+                  </span>
+                </div>
+                <span className="rounded-full bg-emeraldBrand-50 dark:bg-emeraldBrand-900 px-2 py-0.5 text-xs font-mono font-bold text-emeraldBrand-700 dark:text-emeraldBrand-200">
+                  {preferences.arabicLevelPercent}%
+                </span>
+              </div>
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-sand-200 dark:bg-emeraldBrand-900">
+                <div
+                  className="h-full rounded-full bg-gradient-to-l from-[#80CCCC] to-[#267F8D] transition-all duration-300"
+                  style={{
+                    width: `${Math.max(4, preferences.arabicLevelPercent)}%`,
+                  }}
+                />
+              </div>
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-[11px] text-ink-500 dark:text-sand-400">
+                  يرتفع تلقائياً بالتدريج مع المحادثة
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenLevelModal}
+                  className="text-xs font-semibold text-emeraldBrand-700 dark:text-emeraldBrand-300 hover:underline"
+                >
+                  إعادة التقييم
+                </button>
+              </div>
+            </div>
+
             {/* Sync Status Card */}
             <div className="rounded-xl border border-sand-200 dark:border-emeraldBrand-800 bg-white dark:bg-[#16221E] p-3.5">
               <div className="flex items-center justify-between">
