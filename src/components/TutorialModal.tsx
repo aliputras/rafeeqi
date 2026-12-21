@@ -6,7 +6,6 @@ import {
   ArrowRight,
   BookOpen,
   Cloud,
-  Dumbbell,
   Library,
   Mic,
   Sparkles,

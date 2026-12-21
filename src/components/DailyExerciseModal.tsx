@@ -129,8 +129,13 @@ export function DailyExerciseModal({
     onComplete(finalScore, total);
   };
 
-  const isMatch =
-    current.type === "match-translation" || current.type === "match-definition";
+  const matchItem: MatchExerciseItem | null =
+    current.type === "match-translation" || current.type === "match-definition"
+      ? current
+      : null;
+  const choiceItem: ChoiceExerciseItem | null = matchItem
+    ? null
+    : (current as ChoiceExerciseItem);
 
   const evaluateMatch = (
     leftId: string,
@@ -253,19 +258,19 @@ export function DailyExerciseModal({
             </div>
 
             {/* MATCH TRANSLATION / MATCH DEFINITION */}
-            {isMatch ? (
+            {matchItem ? (
               <div className="space-y-3">
                 <p
                   dir="ltr"
                   className="text-xs text-ink-500 dark:text-sand-300 text-left"
                 >
-                  {current.titleEn} — tap a word and its matching meaning.
+                  {matchItem.titleEn} — tap a word and its matching meaning.
                 </p>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   {/* Arabic words column */}
                   <div className="space-y-2">
-                    {current.pairs.map((p) => {
+                    {matchItem.pairs.map((p) => {
                       const isMatched = matchedIds.has(p.id);
                       const isSel = selectedLeft === p.id;
                       const isWrong = wrongMatchFlash?.left === p.id;
@@ -276,7 +281,7 @@ export function DailyExerciseModal({
                           disabled={isMatched}
                           onClick={() => {
                             if (selectedRight) {
-                              evaluateMatch(p.id, selectedRight, current);
+                              evaluateMatch(p.id, selectedRight, matchItem);
                             } else {
                               setSelectedLeft(isSel ? null : p.id);
                             }
@@ -308,7 +313,7 @@ export function DailyExerciseModal({
                       const isMatched = matchedIds.has(p.id);
                       const isSel = selectedRight === p.id;
                       const isWrong = wrongMatchFlash?.right === p.id;
-                      const isDef = current.type === "match-definition";
+                      const isDef = matchItem.type === "match-definition";
                       return (
                         <button
                           key={`r-${p.id}`}
@@ -317,7 +322,7 @@ export function DailyExerciseModal({
                           dir={isDef ? "rtl" : "ltr"}
                           onClick={() => {
                             if (selectedLeft) {
-                              evaluateMatch(selectedLeft, p.id, current);
+                              evaluateMatch(selectedLeft, p.id, matchItem);
                             } else {
                               setSelectedRight(isSel ? null : p.id);
                             }
@@ -348,25 +353,25 @@ export function DailyExerciseModal({
                   </div>
                 </div>
               </div>
-            ) : (
+            ) : choiceItem ? (
               /* FILL BLANK / SYNONYM-ANTONYM / DEFINITION-TO-WORD */
               <div className="space-y-3.5">
                 <div className="rounded-2xl border border-sand-200 dark:border-emeraldBrand-800 bg-white dark:bg-[#12333A] p-4 space-y-1.5">
                   <p className="arabic-prose text-lg sm:text-xl font-bold text-ink-900 dark:text-sand-50">
-                    {formatArabicDisplay(current.promptAr, tashkeelEnabled)}
+                    {formatArabicDisplay(choiceItem.promptAr, tashkeelEnabled)}
                   </p>
-                  {current.promptEn && (
+                  {choiceItem.promptEn && (
                     <p
                       dir="ltr"
                       className="text-left text-xs text-ink-500 dark:text-sand-300"
                     >
-                      {current.promptEn}
+                      {choiceItem.promptEn}
                     </p>
                   )}
                 </div>
 
                 {/* Toggle between Multiple Choice & Write-in for Definition->Word */}
-                {current.allowTyping && !choiceEvaluated && (
+                {choiceItem.allowTyping && !choiceEvaluated && (
                   <div className="flex justify-end">
                     <button
                       type="button"
@@ -393,7 +398,7 @@ export function DailyExerciseModal({
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (!typedAnswer.trim()) return;
-                      evaluateChoice(typedAnswer.trim(), current);
+                      evaluateChoice(typedAnswer.trim(), choiceItem);
                     }}
                     className="flex items-center gap-2"
                   >
@@ -416,10 +421,10 @@ export function DailyExerciseModal({
                   </form>
                 ) : (
                   <div className="grid grid-cols-2 gap-2.5">
-                    {current.options.map((opt) => {
+                    {choiceItem.options.map((opt) => {
                       const isCorrectOpt =
                         normalizeArabicWord(opt) ===
-                        normalizeArabicWord(current.correctAnswer);
+                        normalizeArabicWord(choiceItem.correctAnswer);
                       const isPicked = selectedOption === opt;
 
                       let btnStyle =
@@ -441,7 +446,7 @@ export function DailyExerciseModal({
                           key={opt}
                           type="button"
                           disabled={Boolean(choiceEvaluated)}
-                          onClick={() => evaluateChoice(opt, current)}
+                          onClick={() => evaluateChoice(opt, choiceItem)}
                           className={`rounded-xl border px-3 py-3 text-center font-display text-xl font-bold transition-all ${btnStyle}`}
                         >
                           {formatArabicDisplay(opt, tashkeelEnabled)}
@@ -463,13 +468,13 @@ export function DailyExerciseModal({
                       {choiceEvaluated.correct
                         ? "إجابة صحيحة! ✓"
                         : `الإجابة الصحيحة: ${formatArabicDisplay(
-                            current.correctAnswer,
+                            choiceItem.correctAnswer,
                             tashkeelEnabled
                           )}`}
                     </p>
                     <p>
                       {formatArabicDisplay(
-                        current.explanationAr,
+                        choiceItem.explanationAr,
                         tashkeelEnabled
                       )}
                     </p>
@@ -486,7 +491,7 @@ export function DailyExerciseModal({
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
           </div>
         )}
       </div>

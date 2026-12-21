@@ -237,7 +237,7 @@ export function pickDailyTopic(
  */
 export function buildOpeningMessage(
   percent: number,
-  dialect: DialectPreset,
+  _dialect: DialectPreset,
   topic: string
 ): string {
   const tier = getTierFromPercent(percent);
