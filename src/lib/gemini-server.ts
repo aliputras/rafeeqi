@@ -13,7 +13,7 @@ export function getGeminiClient(apiVersion?: string): GoogleGenAI {
 }
 
 export const GEMINI_MODELS = {
-  chat: process.env.GEMINI_CHAT_MODEL || "gemini-2.5-flash",
+  chat: process.env.GEMINI_CHAT_MODEL || "gemini-3.5-flash-lite",
   tts: process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts",
   live:
     process.env.GEMINI_LIVE_MODEL ||
