@@ -3,15 +3,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Award,
-  BookMarked,
   Cloud,
   CloudOff,
+  Dumbbell,
   Maximize2,
+  Menu,
   Minimize2,
   Moon,
   RefreshCw,
   Sparkles,
   Sun,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWakeLock } from "@/hooks/useWakeLock";
@@ -27,6 +29,7 @@ import {
   unlockSafariAudio,
 } from "@/lib/audio";
 import { BUILTIN_DIALECTS, getDefaultDialect } from "@/lib/dialects";
+import { type ExerciseType } from "@/lib/exercises";
 import {
   DEFAULT_PREFERENCES,
   deleteConversation,
@@ -50,12 +53,14 @@ import {
   pickDailyTopic,
   PROFICIENCY_TIERS,
 } from "@/lib/proficiency";
+import { MAKTABAH_SHAMELA_BOOKS } from "@/lib/resources";
 import type {
   ChatApiResponse,
   ChatMessage,
   ConversationThread,
   DialectPreset,
   ProficiencyTier,
+  ShamelaBookPlugin,
   UserPreferences,
   VocabularyEntry,
 } from "@/types/rafeeqi";
@@ -63,6 +68,8 @@ import { DialectSwitcher } from "./DialectSwitcher";
 import { AddDialectModal } from "./AddDialectModal";
 import { AuthModal } from "./AuthModal";
 import { LevelEvaluationModal } from "./LevelEvaluationModal";
+import { TutorialModal } from "./TutorialModal";
+import { DailyExerciseModal } from "./DailyExerciseModal";
 import { VoiceOrb } from "./VoiceOrb";
 import { MessageBubble } from "./MessageBubble";
 import { ChatInputBar } from "./ChatInputBar";
@@ -121,6 +128,11 @@ export function RafeeqiApp() {
   const [addDialectOpen, setAddDialectOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [levelModalOpen, setLevelModalOpen] = useState(false);
+  const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
+  const [exerciseModalOpen, setExerciseModalOpen] = useState(false);
+  const [exerciseFilterType, setExerciseFilterType] = useState<
+    ExerciseType | undefined
+  >(undefined);
   const [toast, setToast] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -173,6 +185,26 @@ export function RafeeqiApp() {
     preferences.currentTopic,
     preferences.lastTopicDate,
   ]);
+
+  const activeShamelaBooks = useMemo<ShamelaBookPlugin[]>(() => {
+    if (!preferences.shamelaEnabled) return [];
+    const pool = [
+      ...MAKTABAH_SHAMELA_BOOKS,
+      ...(preferences.customShamelaBooks || []),
+    ];
+    const selected = new Set(preferences.selectedShamelaBookIds || []);
+    return pool.filter((b) => selected.has(b.id));
+  }, [
+    preferences.shamelaEnabled,
+    preferences.customShamelaBooks,
+    preferences.selectedShamelaBookIds,
+  ]);
+
+  const showDailyQuizBanner =
+    prefsHydrated &&
+    preferences.hasCompletedEvaluation &&
+    preferences.hasSeenTutorial &&
+    preferences.lastExercisePromptDate !== getTodayDateKey();
 
   // ============================================================================
   // Persistence & Real-Time Cross-Device Sync (Firestore when signed in,
@@ -524,6 +556,9 @@ export function RafeeqiApp() {
             audioMimeType: options.audioMimeType,
             dialect: activeDialect,
             arabicLevelPercent: preferences.arabicLevelPercent,
+            conversationFocus: preferences.conversationFocus,
+            travelCountry: preferences.travelCountry,
+            shamelaBooks: activeShamelaBooks,
             currentTopic: activeTopic,
             requestNewTopic: options.requestNewTopic,
             history: realHistory.slice(-16).map((m) => ({
@@ -661,10 +696,13 @@ export function RafeeqiApp() {
     [
       activeConversationId,
       activeDialect,
+      activeShamelaBooks,
       activeTopic,
       persistMessage,
       preferences.arabicLevelPercent,
       preferences.autoSpeak,
+      preferences.conversationFocus,
+      preferences.travelCountry,
       showToast,
       speakReply,
       updatePreferences,
@@ -983,6 +1021,7 @@ export function RafeeqiApp() {
       const freshTopic = pickDailyTopic(clamped);
       const today = getTodayDateKey();
       const meta = getTierMetadata(clamped);
+      const shouldShowTutorial = !preferences.hasSeenTutorial;
 
       updatePreferences({
         arabicLevelPercent: clamped,
@@ -993,6 +1032,10 @@ export function RafeeqiApp() {
       setLevelModalOpen(false);
       showToast(`Level set: ${meta.labelEn} (${meta.labelAr}) · ${clamped}%`);
 
+      if (shouldShowTutorial) {
+        setTutorialModalOpen(true);
+      }
+
       // Refresh opening message if conversation hasn't started yet
       setMessages((prev) => {
         if (prev.length === 1 && prev[0].id.startsWith("welcome_")) {
@@ -1001,8 +1044,61 @@ export function RafeeqiApp() {
         return prev;
       });
     },
-    [activeDialect, showToast, updatePreferences]
+    [activeDialect, preferences.hasSeenTutorial, showToast, updatePreferences]
   );
+
+  const handleCloseTutorial = useCallback(() => {
+    setTutorialModalOpen(false);
+    if (!preferences.hasSeenTutorial) {
+      updatePreferences({ hasSeenTutorial: true });
+    }
+  }, [preferences.hasSeenTutorial, updatePreferences]);
+
+  const handleStartExercise = useCallback((filterType?: ExerciseType) => {
+    setExerciseFilterType(filterType);
+    setExerciseModalOpen(true);
+  }, []);
+
+  const handleCompleteExercise = useCallback(
+    (score: number, total: number) => {
+      const today = getTodayDateKey();
+      const prevPercent = clampPercent(preferences.arabicLevelPercent);
+      // Gentle +1% or +2% boost for completing exercises
+      const boost = score >= Math.ceil(total * 0.6) ? 2 : score > 0 ? 1 : 0;
+      const nextPercent = clampPercent(prevPercent + boost);
+      const prevTier = getTierFromPercent(prevPercent);
+      const nextTier = getTierFromPercent(nextPercent);
+
+      updatePreferences({
+        lastExercisePromptDate: today,
+        exercisesCompletedCount: (preferences.exercisesCompletedCount || 0) + 1,
+        arabicLevelPercent: nextPercent,
+      });
+      setExerciseModalOpen(false);
+      setExerciseFilterType(undefined);
+
+      if (nextTier !== prevTier) {
+        const meta = PROFICIENCY_TIERS[nextTier];
+        showToast(`Level Up! ${meta.labelEn} (${meta.labelAr}) · ${nextPercent}%`);
+      } else if (boost > 0) {
+        showToast(`أحسنت! (${score}/${total}) · +${boost}% progress`);
+      } else {
+        showToast(`Exercise complete (${score}/${total})`);
+      }
+    },
+    [
+      preferences.arabicLevelPercent,
+      preferences.exercisesCompletedCount,
+      showToast,
+      updatePreferences,
+    ]
+  );
+
+  const handleDismissDailyExercise = useCallback(() => {
+    setExerciseModalOpen(false);
+    setExerciseFilterType(undefined);
+    updatePreferences({ lastExercisePromptDate: getTodayDateKey() });
+  }, [updatePreferences]);
 
   const handleRequestNewTopic = useCallback(() => {
     unlockSafariAudio();
@@ -1374,6 +1470,7 @@ export function RafeeqiApp() {
             <SidebarPanel
               vocabulary={vocabulary}
               conversations={conversations}
+              dialects={allDialects}
               activeConversationId={activeConversationId}
               preferences={preferences}
               isSyncedToCloud={Boolean(user)}
@@ -1384,6 +1481,11 @@ export function RafeeqiApp() {
               onToggleMastered={handleToggleMastered}
               onDeleteVocabulary={handleDeleteVocabulary}
               onSpeakWord={(w) => speakReply(w)}
+              onSelectDialect={handleSelectDialect}
+              onOpenAddDialectModal={() => {
+                setMobileDrawerOpen(false);
+                setAddDialectOpen(true);
+              }}
               onUpdatePreferences={updatePreferences}
               onOpenAuthModal={() => {
                 setMobileDrawerOpen(false);
@@ -1392,6 +1494,14 @@ export function RafeeqiApp() {
               onOpenLevelModal={() => {
                 setMobileDrawerOpen(false);
                 setLevelModalOpen(true);
+              }}
+              onOpenTutorialModal={() => {
+                setMobileDrawerOpen(false);
+                setTutorialModalOpen(true);
+              }}
+              onStartExercise={(t) => {
+                setMobileDrawerOpen(false);
+                handleStartExercise(t);
               }}
               onCloseMobile={() => setMobileDrawerOpen(false)}
             />
@@ -1406,6 +1516,22 @@ export function RafeeqiApp() {
         hasCompletedBefore={preferences.hasCompletedEvaluation}
         onComplete={handleCompleteEvaluation}
         onClose={() => setLevelModalOpen(false)}
+      />
+
+      {/* First-Time & Replayable Interactive Tutorial Walkthrough */}
+      <TutorialModal
+        open={tutorialModalOpen}
+        onClose={handleCloseTutorial}
+      />
+
+      {/* Skippable Daily Arabic Exercises / Quiz Modal */}
+      <DailyExerciseModal
+        open={exerciseModalOpen}
+        tier={activeTierMeta.id}
+        tashkeelEnabled={preferences.tashkeelEnabled}
+        filterType={exerciseFilterType}
+        onComplete={handleCompleteExercise}
+        onDismiss={handleDismissDailyExercise}
       />
 
       {/* Custom Dialect (+) Modal */}

@@ -33,7 +33,7 @@ interface UseVoiceSessionOptions {
 }
 
 const PRE_ROLL_MS = 850;
-const POST_SPEECH_COOLDOWN_MS = 700;
+const POST_SPEECH_COOLDOWN_MS = 650;
 
 export function useVoiceSession({
   mode,
@@ -48,7 +48,7 @@ export function useVoiceSession({
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Keep latest callbacks in refs so the long-lived audio processor never uses stale closures
+  // Always read latest callbacks/settings via refs (prevents stale closures)
   const onAudioUtteranceRef = useRef(onAudioUtterance);
   onAudioUtteranceRef.current = onAudioUtterance;
   const onLiveTranscriptRef = useRef(onLiveTranscript);
@@ -64,11 +64,13 @@ export function useVoiceSession({
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const silentGainRef = useRef<GainNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafIdRef = useRef<number | null>(null);
 
   // Pre-roll ring buffer & active speech capture buffers
   const preRollChunksRef = useRef<Float32Array[]>([]);
   const speechChunksRef = useRef<Float32Array[]>([]);
-  const noiseFloorRef = useRef<number>(0.012);
+  const noiseFloorRef = useRef<number>(0.008);
   const speechStartedAtRef = useRef<number>(0);
   const lastVoiceAtRef = useRef<number>(0);
   const isRecordingSpeechRef = useRef<boolean>(false);
@@ -89,6 +91,11 @@ export function useVoiceSession({
     preRollChunksRef.current = [];
     speechChunksRef.current = [];
 
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+
     if (scriptProcessorRef.current) {
       try {
         scriptProcessorRef.current.onaudioprocess = null;
@@ -106,6 +113,15 @@ export function useVoiceSession({
         // Ignore
       }
       silentGainRef.current = null;
+    }
+
+    if (analyserRef.current) {
+      try {
+        analyserRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      analyserRef.current = null;
     }
 
     if (wsRef.current) {
@@ -144,9 +160,10 @@ export function useVoiceSession({
   }, [cleanupHardware, updateState]);
 
   /**
-   * Starts the Smart VAD hands-free microphone loop with an 850ms continuous
-   * PCM pre-roll ring buffer -> 16kHz WAV encoder.
-   * Captures 100% of the first word with zero MediaRecorder startup delay.
+   * Starts the Smart VAD hands-free microphone loop with:
+   * - Non-zero (-100dB) gain sink so Safari/Chrome NEVER prune ScriptProcessorNode
+   * - Continuous 850ms pre-roll PCM ring buffer -> 16kHz WAV (captures 100% of first word)
+   * - Sensitive adaptive onset threshold + 650ms post-speech echo cooldown
    */
   const startVadLoop = useCallback(async () => {
     const ctx = getSharedAudioContext();
@@ -171,14 +188,27 @@ export function useVoiceSession({
       return;
     }
 
+    // Re-ensure AudioContext is running after permission dialog on iOS/Chrome
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+
     mediaStreamRef.current = stream;
     const source = ctx.createMediaStreamSource(stream);
-    const bufferSize = 2048; // ~42ms per frame at 48kHz for snappy onset detection
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.7;
+
+    const bufferSize = 2048;
     const processor = ctx.createScriptProcessor(bufferSize, 1, 1);
+
+    // CRITICAL: Use tiny non-zero gain (0.00001 ≈ -100dB, completely inaudible)
+    // because exact gain=0 causes Safari/Chromium to prune ScriptProcessorNode callbacks!
     const silentGain = ctx.createGain();
-    silentGain.gain.value = 0; // Mute output so mic never feeds back into speakers
+    silentGain.gain.setValueAtTime(0.00001, ctx.currentTime);
 
     micSourceRef.current = source;
+    analyserRef.current = analyser;
     scriptProcessorRef.current = processor;
     silentGainRef.current = silentGain;
 
@@ -188,11 +218,11 @@ export function useVoiceSession({
       Math.ceil(((PRE_ROLL_MS / 1000) * sampleRate) / bufferSize)
     );
 
-    noiseFloorRef.current = 0.012;
+    noiseFloorRef.current = 0.007;
     preRollChunksRef.current = [];
     speechChunksRef.current = [];
     isRecordingSpeechRef.current = false;
-    cooldownUntilRef.current = Date.now() + 250;
+    cooldownUntilRef.current = Date.now() + 200;
 
     updateState("listening");
 
@@ -222,13 +252,8 @@ export function useVoiceSession({
       }
     };
 
-    processor.onaudioprocess = (audioEvent) => {
+    const handleAudioFrame = (frame: Float32Array) => {
       if (!isActiveRef.current) return;
-
-      const input = audioEvent.inputBuffer.getChannelData(0);
-      // Copy frame because browsers reuse the underlying AudioBuffer
-      const frame = new Float32Array(input.length);
-      frame.set(input);
 
       let sumSquares = 0;
       for (let i = 0; i < frame.length; i++) {
@@ -236,16 +261,12 @@ export function useVoiceSession({
         sumSquares += v * v;
       }
       const rms = Math.sqrt(sumSquares / frame.length);
-      setAudioLevel(Math.min(1, rms * 8));
+      setAudioLevel(Math.min(1, rms * 10));
 
       const current = stateRef.current;
       const now = Date.now();
 
-      // While AI is thinking/speaking or cooling down from speaker reverb, discard mic input
-      if (
-        current !== "listening" &&
-        current !== "hearing"
-      ) {
+      if (current !== "listening" && current !== "hearing") {
         preRollChunksRef.current = [];
         return;
       }
@@ -256,20 +277,18 @@ export function useVoiceSession({
       }
 
       if (!isRecordingSpeechRef.current) {
-        // Maintain rolling 850ms pre-roll buffer so the very first syllable is ALWAYS captured
         preRollChunksRef.current.push(frame);
         if (preRollChunksRef.current.length > maxPreRollFrames) {
           preRollChunksRef.current.shift();
         }
 
-        // Gently adapt ambient noise floor
+        // Adapt ambient noise floor slowly and cap it low so quiet mics always trigger
         noiseFloorRef.current =
-          noiseFloorRef.current * 0.96 + Math.min(rms, 0.04) * 0.04;
+          noiseFloorRef.current * 0.96 + Math.min(rms, 0.025) * 0.04;
 
-        const startThreshold = Math.max(0.017, noiseFloorRef.current * 2.1);
+        const startThreshold = Math.max(0.009, noiseFloorRef.current * 1.9);
 
         if (rms > startThreshold) {
-          // Speech started! Prepend the full 850ms pre-roll buffer immediately
           isRecordingSpeechRef.current = true;
           speechChunksRef.current = [...preRollChunksRef.current];
           preRollChunksRef.current = [];
@@ -280,7 +299,7 @@ export function useVoiceSession({
       } else {
         speechChunksRef.current.push(frame);
 
-        const continueThreshold = Math.max(0.013, noiseFloorRef.current * 1.55);
+        const continueThreshold = Math.max(0.007, noiseFloorRef.current * 1.45);
         if (rms > continueThreshold) {
           lastVoiceAtRef.current = now;
         } else if (
@@ -292,8 +311,7 @@ export function useVoiceSession({
           speechChunksRef.current = [];
           isRecordingSpeechRef.current = false;
 
-          // Ignore tiny accidental clicks (< 320ms)
-          if (speechDurationMs < 320) {
+          if (speechDurationMs < 240) {
             updateState("listening");
             return;
           }
@@ -303,7 +321,18 @@ export function useVoiceSession({
       }
     };
 
-    source.connect(processor);
+    processor.onaudioprocess = (audioEvent) => {
+      const input = audioEvent.inputBuffer.getChannelData(0);
+      const frame = new Float32Array(input.length);
+      frame.set(input);
+      // Zero the output buffer explicitly so nothing leaks to speakers
+      const out = audioEvent.outputBuffer.getChannelData(0);
+      out.fill(0);
+      handleAudioFrame(frame);
+    };
+
+    source.connect(analyser);
+    analyser.connect(processor);
     processor.connect(silentGain);
     silentGain.connect(ctx.destination);
   }, [updateState]);
@@ -386,7 +415,7 @@ export function useVoiceSession({
           const source = ctx.createMediaStreamSource(stream);
           const processor = ctx.createScriptProcessor(4096, 1, 1);
           const silentGain = ctx.createGain();
-          silentGain.gain.value = 0;
+          silentGain.gain.setValueAtTime(0.00001, ctx.currentTime);
           micSourceRef.current = source;
           scriptProcessorRef.current = processor;
           silentGainRef.current = silentGain;
@@ -394,11 +423,12 @@ export function useVoiceSession({
           processor.onaudioprocess = (audioEvent) => {
             if (!isActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
             const input = audioEvent.inputBuffer.getChannelData(0);
+            audioEvent.outputBuffer.getChannelData(0).fill(0);
 
             let sum = 0;
             for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
             const rms = Math.sqrt(sum / input.length);
-            setAudioLevel(Math.min(1, rms * 7));
+            setAudioLevel(Math.min(1, rms * 10));
 
             const pcmBase64 = float32ToBase64Pcm16(input, ctx.sampleRate, 16000);
             ws.send(
@@ -505,13 +535,9 @@ export function useVoiceSession({
     voiceName,
   ]);
 
-  /**
-   * Called synchronously from the user's tap on the central Voice Orb.
-   */
   const toggleSession = useCallback(async () => {
     unlockSafariAudio();
 
-    // Barge-in: if AI is speaking, interrupt immediately and listen
     if (isActiveRef.current && stateRef.current === "speaking") {
       stopAllAudioPlayback();
       preRollChunksRef.current = [];

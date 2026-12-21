@@ -116,3 +116,61 @@ export function createConversationTitle(firstMessage: string): string {
   if (!clean) return "مُحادثة جديدة";
   return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean;
 }
+
+export interface BilingualBlock {
+  text: string;
+  dir: "rtl" | "ltr";
+}
+
+const ARABIC_CHAR_COUNT = /[\u0621-\u064A\u0671-\u06D3]/g;
+const LATIN_CHAR_COUNT = /[A-Za-z]/g;
+
+/**
+ * Splits mixed Arabic + English messages into compact, properly aligned RTL/LTR
+ * visual blocks so neither language looks chaotic or has inverted punctuation.
+ * Short 1-2 word Arabic examples inside an English sentence stay inline (rendered in <bdi>).
+ */
+export function splitBilingualBlocks(text: string): BilingualBlock[] {
+  if (!text) return [];
+
+  const rawLines = text
+    .split(/\r?\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const blocks: BilingualBlock[] = [];
+
+  for (const line of rawLines) {
+    const arMatches = line.match(ARABIC_CHAR_COUNT) || [];
+    const latMatches = line.match(LATIN_CHAR_COUNT) || [];
+
+    // If a single line has BOTH substantial Arabic AND substantial English sentences,
+    // break cleanly at sentence boundaries (. ! ? ؟ —) so each language gets its own alignment.
+    if (arMatches.length >= 16 && latMatches.length >= 16) {
+      const sentenceParts = line
+        .split(/(?<=[.!?؟])\s+|\s+—\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      for (const part of sentenceParts) {
+        const partAr = (part.match(ARABIC_CHAR_COUNT) || []).length;
+        const partLat = (part.match(LATIN_CHAR_COUNT) || []).length;
+        const dir: "rtl" | "ltr" = partAr >= partLat ? "rtl" : "ltr";
+
+        // Merge consecutive sentences of the same language to keep paragraphs compact
+        const prev = blocks[blocks.length - 1];
+        if (prev && prev.dir === dir) {
+          prev.text = `${prev.text} ${part}`;
+        } else {
+          blocks.push({ text: part, dir });
+        }
+      }
+    } else {
+      const dir: "rtl" | "ltr" = arMatches.length >= latMatches.length ? "rtl" : "ltr";
+      blocks.push({ text: line, dir });
+    }
+  }
+
+  return blocks;
+}
+

@@ -25,6 +25,9 @@ export async function POST(req: Request) {
     const systemInstruction = buildRafeeqiSystemInstruction({
       dialect: body.dialect,
       arabicLevelPercent: currentPercent,
+      conversationFocus: body.conversationFocus,
+      travelCountry: body.travelCountry,
+      shamelaBooks: body.shamelaBooks,
       currentTopic: body.currentTopic,
       requestNewTopic: body.requestNewTopic,
       vocabAttempts: body.vocabAttempts,

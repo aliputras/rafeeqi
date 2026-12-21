@@ -11,6 +11,21 @@ export type VoiceSessionState =
 
 export type ProficiencyTier = "beginner" | "intermediate" | "fluent" | "expert";
 
+export type ConversationFocus =
+  | "daily"
+  | "classical"
+  | "academic"
+  | "travel";
+
+export interface ShamelaBookPlugin {
+  id: string;
+  titleAr: string;
+  authorAr: string;
+  titleEn: string;
+  category: string;
+  isCustom?: boolean;
+}
+
 export interface TierMetadata {
   id: ProficiencyTier;
   labelEn: string;
@@ -87,6 +102,16 @@ export interface VocabularyEntry {
 export interface UserPreferences {
   tashkeelEnabled: boolean;
   activeDialectId: string;
+  /** Whether to show the dialect switcher strip above chat at all times (otherwise managed in Settings) */
+  showDialectBarAlways: boolean;
+  /** User's chosen learning focus */
+  conversationFocus: ConversationFocus;
+  /** Optional destination country when focus is "travel" */
+  travelCountry: string;
+  /** Maktabah Shamela classical books plugin toggle & selected book IDs + custom books */
+  shamelaEnabled: boolean;
+  selectedShamelaBookIds: string[];
+  customShamelaBooks: ShamelaBookPlugin[];
   voiceMode: VoiceEngineMode;
   voiceName: string;
   autoSpeak: boolean;
@@ -97,10 +122,16 @@ export interface UserPreferences {
   arabicLevelPercent: number;
   /** Whether the user has completed (or dismissed) the initial matching evaluation */
   hasCompletedEvaluation: boolean;
+  /** Whether the user has seen the first-time tutorial walkthrough */
+  hasSeenTutorial: boolean;
   /** Active conversation topic (rotates daily or on user request) */
   currentTopic: string;
   /** YYYY-MM-DD of the last daily topic rotation */
   lastTopicDate: string;
+  /** YYYY-MM-DD of the last daily exercise completed or dismissed */
+  lastExercisePromptDate: string;
+  /** Total daily exercises completed */
+  exercisesCompletedCount: number;
 }
 
 export interface ChatApiRequest {
@@ -114,6 +145,11 @@ export interface ChatApiRequest {
   }>;
   /** Current user Arabic mastery percentage (0-100) */
   arabicLevelPercent: number;
+  /** Active conversation focus track */
+  conversationFocus?: ConversationFocus;
+  travelCountry?: string;
+  /** Active Maktabah Shamela books influencing classical reading practice */
+  shamelaBooks?: ShamelaBookPlugin[];
   /** Current daily or user-requested topic */
   currentTopic?: string;
   /** If the user explicitly clicked "New Topic" */

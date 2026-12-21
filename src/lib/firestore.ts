@@ -21,6 +21,12 @@ import type {
 export const DEFAULT_PREFERENCES: UserPreferences = {
   tashkeelEnabled: true,
   activeDialectId: "fusha",
+  showDialectBarAlways: false,
+  conversationFocus: "daily",
+  travelCountry: "",
+  shamelaEnabled: false,
+  selectedShamelaBookIds: ["riyad-al-salihin", "muqaddimah-ibn-khaldun"],
+  customShamelaBooks: [],
   voiceMode: "vad",
   voiceName: "Aoede",
   autoSpeak: true,
@@ -29,8 +35,11 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   customDialects: [],
   arabicLevelPercent: 0,
   hasCompletedEvaluation: false,
+  hasSeenTutorial: false,
   currentTopic: "",
   lastTopicDate: "",
+  lastExercisePromptDate: "",
+  exercisesCompletedCount: 0,
 };
 
 // ============================================================================

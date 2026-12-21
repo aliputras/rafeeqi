@@ -15,6 +15,7 @@ import {
 import {
   formatArabicDisplay,
   normalizeArabicWord,
+  splitBilingualBlocks,
   tokenizeArabicMessage,
 } from "@/lib/arabic";
 import { PROFICIENCY_TIERS } from "@/lib/proficiency";
@@ -239,51 +240,71 @@ export function MessageBubble({
             </button>
           </div>
 
-          {/* Tappable Arabic Words (supports pure Arabic, mixed, or English-first Beginner bubbles) */}
-          <p
-            dir="auto"
-            className="arabic-prose text-[17px] sm:text-[18.5px] text-ink-900 dark:text-sand-50 whitespace-pre-wrap"
-          >
-            {tokens.map((token, idx) => {
-              if (!token.isArabicWord) {
-                return <React.Fragment key={idx}>{token.text}</React.Fragment>;
-              }
-
-              const isSelected = selectedWord?.index === idx;
-              const isSaved = savedWordKeys.has(token.plain);
-              const displayWord = formatArabicDisplay(
-                token.text,
-                tashkeelEnabled
-              );
+          {/* Cleanly aligned Bilingual Blocks (Arabic = RTL right, English = LTR left, compact spacing) */}
+          <div className="space-y-1.5">
+            {splitBilingualBlocks(message.content).map((block, blockIdx) => {
+              const blockTokens = tokenizeArabicMessage(block.text);
+              const isRtlBlock = block.dir === "rtl";
 
               return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() =>
-                    setSelectedWord(
-                      isSelected
-                        ? null
-                        : {
-                            wordWithTashkeel: token.text,
-                            wordPlain: token.plain,
-                            index: idx,
-                          }
-                    )
-                  }
-                  className={`inline rounded-md px-0.5 transition-colors focus:outline-none ${
-                    isSelected
-                      ? "bg-emeraldBrand-200/90 dark:bg-emeraldBrand-600/50 text-emeraldBrand-900 dark:text-white"
-                      : isSaved
-                      ? "underline decoration-emeraldBrand-500/80 decoration-dotted underline-offset-[6px] hover:bg-emeraldBrand-50 dark:hover:bg-emeraldBrand-900/60"
-                      : "hover:bg-sand-100 dark:hover:bg-emeraldBrand-900/70 active:bg-emeraldBrand-100"
-                  }`}
+                <p
+                  key={blockIdx}
+                  dir={block.dir}
+                  className={`${
+                    isRtlBlock
+                      ? "arabic-prose text-right text-[18px] sm:text-[19px]"
+                      : "text-left text-[15.5px] sm:text-[16px] leading-relaxed"
+                  } text-ink-900 dark:text-sand-50`}
                 >
-                  {displayWord}
-                </button>
+                  {blockTokens.map((token, tokIdx) => {
+                    const globalKey = blockIdx * 10000 + tokIdx;
+                    if (!token.isArabicWord) {
+                      return (
+                        <React.Fragment key={globalKey}>
+                          {token.text}
+                        </React.Fragment>
+                      );
+                    }
+
+                    const isSelected = selectedWord?.index === globalKey;
+                    const isSaved = savedWordKeys.has(token.plain);
+                    const displayWord = formatArabicDisplay(
+                      token.text,
+                      tashkeelEnabled
+                    );
+
+                    return (
+                      <bdi key={globalKey} dir="rtl">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedWord(
+                              isSelected
+                                ? null
+                                : {
+                                    wordWithTashkeel: token.text,
+                                    wordPlain: token.plain,
+                                    index: globalKey,
+                                  }
+                            )
+                          }
+                          className={`inline rounded-md px-0.5 font-arabic transition-colors focus:outline-none ${
+                            isSelected
+                              ? "bg-emeraldBrand-200/90 dark:bg-emeraldBrand-600/50 text-emeraldBrand-900 dark:text-white"
+                              : isSaved
+                              ? "underline decoration-emeraldBrand-500/80 decoration-dotted underline-offset-[6px] hover:bg-emeraldBrand-50 dark:hover:bg-emeraldBrand-900/60"
+                              : "hover:bg-sand-100 dark:hover:bg-emeraldBrand-900/70 active:bg-emeraldBrand-100"
+                          }`}
+                        >
+                          {displayWord}
+                        </button>
+                      </bdi>
+                    );
+                  })}
+                </p>
               );
             })}
-          </p>
+          </div>
 
           {/* Quick-Save Banner when Rafeeqi just explained a word in chat */}
           {message.definedWord && message.definitionSummary && (
